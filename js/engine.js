@@ -1,0 +1,1122 @@
+/* Leo's Force Lab — analysis engine
+ * Pure functions, no DOM. Runs in the browser and in Node (for testing).
+ * Methods follow the published procedures used by Hawkin Dynamics and VALD:
+ *   Bodyweight: 1 s quiet stance mean (McMahon et al. 2018; Chavda et al. 2018)
+ *   Onset: bodyweight ± 5 SD, then 30 ms earlier (Owen et al. 2014)
+ *   Take-off / touchdown: flight-noise threshold, mean + 5 SD of trimmed flight (Lake et al. 2018)
+ *   Integration: forward trapezoid of net force / mass, v0 = 0 at onset (Moir 2008; Chavda 2018)
+ *   Drop jump / drop landing: reverse integration from final still second (Baca 1999; Hawkin 2025)
+ *   Time to stabilisation: force within 5% of system weight for >= 1 s (Hawkin Dynamics)
+ *   IMTP: onset at 5 SD of weighing (Dos'Santos et al. 2017; Comfort et al. 2019)
+ */
+(function (root) {
+  'use strict';
+  const G = 9.81;
+
+  const DEFAULTS = {
+    g: G,
+    weighWindow: 1.0,        // s
+    onsetSD: 5,              // SD multiplier
+    onsetBack: 0.030,        // s (Owen et al. 2014)
+    contactThreshold: 20,    // N, initial flight detection
+    minContact: 0.010,       // s, contacts shorter than this are noise
+    minFlight: 0.015,        // s
+    lakeTrim: 0.030,         // s trimmed from each end of the flight before mean+5SD
+    useLake: true,
+    ttsBand: 0.05,           // fraction of system weight
+    ttsHold: 1.0,            // s
+    imtpOnsetBack: 0.0,      // s
+    sjCMTolerance: 0.0,      // fraction BW dip allowed before flagging a countermovement (Hawkin: any dip flagged)
+    filterHz: 0,             // 0 = off. Low-pass Butterworth, dual pass
+    dropHeight: null,        // m, user box height for DJ / DL (fallback method)
+    leftPlate: 0             // index of the plate treated as Left
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* Parsing                                                             */
+  /* ------------------------------------------------------------------ */
+
+  function parseFile(text, filename) {
+    text = text.replace(/\r/g, '');
+    if (/^BioWare/i.test(text.trim().slice(0, 40))) return parseBioWare(text, filename);
+    return parseGeneric(text, filename);
+  }
+
+  function parseBioWare(text, filename) {
+    const lines = text.split('\n');
+    let fs = 1000, devices = [], hdrIdx = -1, date = '';
+    for (let i = 0; i < Math.min(lines.length, 60); i++) {
+      const L = lines[i];
+      if (/^Rate \(Hz\)/i.test(L)) fs = parseFloat(L.split('\t')[1]) || fs;
+      if (/^Device:/i.test(L)) devices = L.split('\t').slice(1).map(s => s.trim()).filter(Boolean);
+      if (/^Date\t/i.test(L)) date = L.split('\t')[1].trim();
+      if (/^abs time/i.test(L)) { hdrIdx = i; break; }
+    }
+    if (hdrIdx < 0) throw new Error('BioWare file: could not find the "abs time" header row.');
+    const cols = lines[hdrIdx].split('\t').map(s => s.trim());
+    const start = hdrIdx + 2; // skip unit row
+    const rows = [];
+    for (let i = start; i < lines.length; i++) {
+      const L = lines[i]; if (!L.trim()) continue;
+      const p = L.split('\t'); if (p.length < cols.length - 1) continue;
+      rows.push(p.map(Number));
+    }
+    const n = rows.length;
+    const time = new Float64Array(n);
+    for (let i = 0; i < n; i++) time[i] = rows[i][0];
+    // group columns into plates using the Device row (device names align with columns 1..)
+    const plates = [];
+    const plateNames = [];
+    for (let c = 1; c < cols.length; c++) {
+      const dev = devices[c - 1] || ('Plate ' + Math.ceil(c / 3));
+      const name = dev.split(' ')[0];
+      let pi = plateNames.indexOf(name);
+      if (pi < 0) { plateNames.push(name); plates.push({ name, fx: null, fy: null, fz: null }); pi = plates.length - 1; }
+      const key = cols[c].toLowerCase();
+      if (key === 'fx' || key === 'fy' || key === 'fz') {
+        const arr = new Float64Array(n);
+        for (let i = 0; i < n; i++) arr[i] = rows[i][c];
+        plates[pi][key] = arr;
+      }
+    }
+    const usable = plates.filter(p => p.fz);
+    if (!usable.length) throw new Error('BioWare file: no Fz columns found.');
+    return { fs, time, plates: usable, source: 'Kistler BioWare export', date, filename };
+  }
+
+  function parseGeneric(text, filename) {
+    const lines = text.split('\n').filter(l => l.trim().length);
+    const delim = guessDelim(lines.slice(0, 50));
+    const split = l => l.split(delim).map(s => s.trim().replace(/^"|"$/g, ''));
+    // header = last non-numeric row before the first run of numeric rows
+    let firstNum = -1;
+    for (let i = 0; i < lines.length; i++) {
+      const p = split(lines[i]);
+      if (p.length >= 1 && p.every(x => x !== '' && isFinite(Number(x)))) {
+        // need a few consecutive numeric rows
+        let ok = true;
+        for (let k = 1; k < 4 && i + k < lines.length; k++) { const q = split(lines[i + k]); if (!q.every(x => x !== '' && isFinite(Number(x)))) { ok = false; break; } }
+        if (ok) { firstNum = i; break; }
+      }
+    }
+    if (firstNum < 0) throw new Error('Could not find numeric data in ' + filename);
+    let header = null;
+    for (let i = firstNum - 1; i >= 0; i--) { const p = split(lines[i]); if (p.length >= split(lines[firstNum]).length && p.some(x => /[a-z]/i.test(x))) { header = p; break; } }
+    const ncol = split(lines[firstNum]).length;
+    if (!header) header = Array.from({ length: ncol }, (_, i) => 'col' + (i + 1));
+    const rows = [];
+    for (let i = firstNum; i < lines.length; i++) { const p = split(lines[i]); if (p.length >= ncol) rows.push(p.slice(0, ncol).map(Number)); }
+    const n = rows.length;
+    const col = c => { const a = new Float64Array(n); for (let i = 0; i < n; i++) a[i] = rows[i][c]; return a; };
+    const H = header.map(h => h.toLowerCase());
+    let tIdx = H.findIndex(h => /time|^t$|^s$|sec/.test(h));
+    let fs = 1000, time;
+    if (tIdx >= 0) {
+      time = col(tIdx);
+      const dt = (time[Math.min(n - 1, 100)] - time[0]) / Math.min(n - 1, 100);
+      if (dt > 0) fs = Math.round(1 / dt);
+      if (time[1] - time[0] > 0.5) { fs = Math.round(1000 / (time[1] - time[0])); time = time.map(x => x / 1000); } // ms
+    } else { time = new Float64Array(n).map((_, i) => i / fs); }
+    // force columns
+    const plates = [];
+    const isLeft = h => /(^|[^a-z])(left|l)([^a-z]|$)|left/.test(h);
+    const isRight = h => /(^|[^a-z])(right|r)([^a-z]|$)|right/.test(h);
+    const forceLike = h => /fz|z|force|vertical|grf|newton|\(n\)|left|right|combined|total/.test(h) && !/fx|fy|cop|mx|my|mz|time/.test(h);
+    const cand = H.map((h, i) => ({ h, i })).filter(o => o.i !== tIdx && forceLike(o.h));
+    const L = cand.find(o => isLeft(o.h)); const R = cand.find(o => isRight(o.h) && (!L || o.i !== L.i));
+    if (L && R) {
+      plates.push({ name: header[L.i], fz: col(L.i) });
+      plates.push({ name: header[R.i], fz: col(R.i) });
+    } else if (cand.length) {
+      // BioWare-like repeated Fz columns or single total
+      const fzc = cand.filter(o => /fz/.test(o.h));
+      const use = fzc.length ? fzc : [cand.find(o => /combined|total/.test(o.h)) || cand[0]];
+      use.forEach((o, k) => plates.push({ name: header[o.i] + (use.length > 1 ? ' ' + (k + 1) : ''), fz: col(o.i) }));
+    } else {
+      // fall back: every non-time column is a force channel
+      H.forEach((h, i) => { if (i !== tIdx) plates.push({ name: header[i], fz: col(i) }); });
+    }
+    return { fs, time, plates, source: 'Text/CSV (' + (delim === '\t' ? 'tab' : delim) + ' delimited)', date: '', filename };
+  }
+
+  function guessDelim(lines) {
+    const c = d => lines.reduce((a, l) => a + (l.split(d).length - 1), 0);
+    const opts = ['\t', ',', ';', ' '];
+    let best = '\t', bv = -1;
+    for (const d of opts) { const v = c(d); if (v > bv) { bv = v; best = d; } }
+    return best;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Filename → metadata and test type                                   */
+  /* ------------------------------------------------------------------ */
+
+  const TEST_KEYS = [
+    { type: 'RES', re: /^(res|re|reflex|reflexive|rec|catch|dropcatch|drc)$/i },
+    { type: 'CMJ', re: /^(cmj|cmja|cmjas|countermovement)$/i },
+    { type: 'SJ', re: /^(sj|squatjump)$/i },
+    { type: 'DJ', re: /^(dj|dropjump|rsi)$/i },
+    { type: 'DL', re: /^(dl|droplanding|land|landing)$/i },
+    { type: 'IMTP', re: /^(imtp|iso|isometric|ibsq|isq|midthigh)$/i },
+    { type: 'RJ', re: /^(rj|105|10-5|hop|hops|pogo|pogos|multi|rebound)$/i }
+  ];
+
+  function parseName(filename) {
+    const base = filename.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '').replace(/^[0-9a-f]{8}-/, '');
+    const tok = base.split(/[_\-\s]+/).filter(Boolean);
+    let type = null, testTok = -1;
+    tok.forEach((t, i) => { if (type) return; for (const k of TEST_KEYS) if (k.re.test(t)) { type = k.type; testTok = i; break; } });
+    let trial = null;
+    if (tok.length && /^\d{1,2}$/.test(tok[tok.length - 1]) && tok.length - 1 !== testTok) trial = parseInt(tok[tok.length - 1], 10);
+    const athlete = testTok > 0 ? tok.slice(0, testTok).join(' ') : (tok[0] || 'Athlete');
+    const condTok = tok.filter((t, i) => i > Math.max(testTok, 0) && !(trial !== null && i === tok.length - 1));
+    const condition = condTok.join(' ') || (type ? 'Standard' : '');
+    let loadPct = null;
+    for (const t of condTok) { if (/^bw$/i.test(t)) loadPct = 0; else if (/^\d+(\.\d+)?%?$/.test(t)) loadPct = parseFloat(t); }
+    return { base, athlete, type, condition, trial, loadPct };
+  }
+
+  /* Signal-based fallback when the filename does not say the test */
+  function classify(F, fs) {
+    const n = F.length;
+    const S = DEFAULTS;
+    const fl = findFlights(F, fs, S.contactThreshold, S.minFlight, S.minContact);
+    const startsOff = mean(F, 0, Math.min(n, Math.round(0.2 * fs))) < S.contactThreshold;
+    if (startsOff) {
+      const realFl = fl.filter(f => f.s > 0);
+      return realFl.length && realFl[0].e < n ? 'DJ' : 'DL';
+    }
+    if (fl.length >= 3) return 'RJ';
+    if (!fl.length) return 'IMTP';
+    const first = fl[0];
+    const ft = (first.e - first.s) / fs;
+    const w = weigh(F, fs, Math.max(10, first.s - Math.round(0.6 * fs)), 1.0);
+    const pre = F.slice(Math.max(0, first.s - Math.round(0.6 * fs)), first.s);
+    let mn = Infinity, mx = -Infinity; for (const x of pre) { if (x < mn) mn = x; if (x > mx) mx = x; }
+    if (ft < 0.2 && mx < w.mean * 1.3) return 'RES';
+    if (mn < w.mean * 0.8) return 'CMJ';
+    return 'SJ';
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Helpers                                                             */
+  /* ------------------------------------------------------------------ */
+  function mean(a, s, e) { s = s || 0; e = e == null ? a.length : e; let m = 0; for (let i = s; i < e; i++) m += a[i]; return m / Math.max(1, e - s); }
+  function sd(a, s, e) { const m = mean(a, s, e); let v = 0; for (let i = s; i < e; i++) v += (a[i] - m) * (a[i] - m); return Math.sqrt(v / Math.max(1, e - s - 1)); }
+  function maxIdx(a, s, e) { let bi = s, bv = -Infinity; for (let i = s; i < e; i++) if (a[i] > bv) { bv = a[i]; bi = i; } return bi; }
+  function minIdx(a, s, e) { let bi = s, bv = Infinity; for (let i = s; i < e; i++) if (a[i] < bv) { bv = a[i]; bi = i; } return bi; }
+  function trapz(a, s, e, dt) { let x = 0; for (let i = s + 1; i <= e && i < a.length; i++) x += 0.5 * (a[i - 1] + a[i]) * dt; return x; }
+  function trapzFn(f, s, e, dt) { let x = 0; for (let i = s + 1; i <= e; i++) x += 0.5 * (f(i - 1) + f(i)) * dt; return x; }
+  function asym(L, R) { if (L == null || R == null) return null; const m = Math.max(Math.abs(L), Math.abs(R)); return m ? (R - L) / m * 100 : 0; }
+
+  /* 2nd-order Butterworth low-pass, run forward and backward (zero lag, 4th order).
+     Cut-off corrected for the double pass (Winter 2009): fc / 0.802. */
+  function butterLowpass(x, fs, fc) {
+    if (!fc || fc <= 0 || fc >= fs / 2) return Float64Array.from(x);
+    const fcc = fc / 0.802;
+    const wc = Math.tan(Math.PI * fcc / fs);
+    const k1 = Math.SQRT2 * wc, k2 = wc * wc;
+    const a0 = k2 / (1 + k1 + k2), a1 = 2 * a0, a2 = a0;
+    const k3 = 2 * a0 / k2;
+    const b1 = -2 * a0 + k3, b2 = 1 - 2 * a0 - k3;
+    const pad = Math.min(x.length - 1, Math.round(fs * 0.5));
+    const n = x.length;
+    const ext = new Float64Array(n + 2 * pad);
+    for (let i = 0; i < pad; i++) ext[i] = 2 * x[0] - x[pad - i];
+    for (let i = 0; i < n; i++) ext[pad + i] = x[i];
+    for (let i = 0; i < pad; i++) ext[pad + n + i] = 2 * x[n - 1] - x[n - 2 - i];
+    const run = (inp) => {
+      const out = new Float64Array(inp.length);
+      out[0] = inp[0]; out[1] = inp[1];
+      for (let i = 2; i < inp.length; i++) out[i] = a0 * inp[i] + a1 * inp[i - 1] + a2 * inp[i - 2] + b1 * out[i - 1] + b2 * out[i - 2];
+      return out;
+    };
+    let y = run(ext); y.reverse(); y = run(y); y.reverse();
+    return y.slice(pad, pad + n);
+  }
+
+  /* Flights: runs where F < thr. Contacts shorter than minContact are treated as noise inside a flight. */
+  function findFlights(F, fs, thr, minFlight, minContact) {
+    const n = F.length, out = [];
+    let i = 0;
+    while (i < n) {
+      if (F[i] < thr) {
+        let j = i; while (j < n && F[j] < thr) j++;
+        out.push({ s: i, e: j }); i = j;
+      } else i++;
+    }
+    // merge flights separated by very short contacts
+    const merged = [];
+    for (const f of out) {
+      const last = merged[merged.length - 1];
+      if (last && (f.s - last.e) < minContact * fs) last.e = f.e; else merged.push({ s: f.s, e: f.e });
+    }
+    return merged.filter(f => (f.e - f.s) >= minFlight * fs);
+  }
+
+  /* Lake et al. (2018): threshold = mean + 5 SD of the flight, trimmed at both ends */
+  function lakeThreshold(F, fs, fl, trim) {
+    if (!fl.length) return null;
+    const longest = fl.reduce((a, b) => (b.e - b.s) > (a.e - a.s) ? b : a);
+    let t = Math.round(trim * fs);
+    let s = longest.s + t, e = longest.e - t;
+    if (e - s < 15) { const len = longest.e - longest.s; s = longest.s + Math.floor(len * 0.25); e = longest.e - Math.floor(len * 0.25); }
+    if (e - s < 5) return null;
+    return mean(F, s, e) + 5 * sd(F, s, e);
+  }
+
+  /* Quiet-stance weighing: scan 1 s windows before `endLimit`, take the lowest SD,
+     then prefer the latest window that is as still (SD within 1.5x of the minimum or +1 N). */
+  function weigh(F, fs, endLimit, win) {
+    const w = Math.round(win * fs);
+    endLimit = Math.max(2, Math.min(F.length, Math.round(endLimit)));
+    if (endLimit <= w) { return { s: 0, e: endLimit, mean: mean(F, 0, endLimit), sd: sd(F, 0, endLimit), short: true }; }
+    const step = Math.max(1, Math.round(fs * 0.01));
+    const cands = [];
+    for (let s = 0; s + w <= endLimit; s += step) cands.push({ s, e: s + w, sd: sd(F, s, s + w) });
+    const minSD = Math.min(...cands.map(c => c.sd));
+    const ok = cands.filter(c => c.sd <= Math.max(1.5 * minSD, minSD + 1));
+    const c = ok[ok.length - 1];
+    return { s: c.s, e: c.e, mean: mean(F, c.s, c.e), sd: c.sd };
+  }
+
+  function weighEnd(F, fs, win) {
+    const w = Math.round(win * fs), n = F.length;
+    return { s: n - w, e: n, mean: mean(F, n - w, n), sd: sd(F, n - w, n) };
+  }
+
+  /* Owen et al. (2014): first sample outside SW ± 5 SD after the weighing window, minus 30 ms */
+  function onsetForward(F, fs, wgh, k, back, limit) {
+    const thr = k * wgh.sd;
+    for (let i = wgh.e; i < limit; i++) {
+      if (Math.abs(F[i] - wgh.mean) > thr) return { raw: i, idx: Math.max(0, i - Math.round(back * fs)) };
+    }
+    return null;
+  }
+
+  function integrateForward(F, fs, SW, m, i0, i1, g) {
+    const n = F.length, dt = 1 / fs;
+    const v = new Float64Array(n).fill(NaN), s = new Float64Array(n).fill(NaN);
+    v[i0] = 0; s[i0] = 0;
+    for (let i = i0 + 1; i < i1; i++) {
+      const a0 = (F[i - 1] - SW) / m, a1 = (F[i] - SW) / m;
+      v[i] = v[i - 1] + 0.5 * (a0 + a1) * dt;
+      s[i] = s[i - 1] + 0.5 * (v[i - 1] + v[i]) * dt;
+    }
+    return { v, s };
+  }
+
+  /* Reverse integration from a still final period (v = 0 at the end). Displacement set to 0 at the end. */
+  function integrateReverse(F, fs, SW, m, i0, iEnd) {
+    const n = F.length, dt = 1 / fs;
+    const v = new Float64Array(n).fill(NaN), s = new Float64Array(n).fill(NaN);
+    v[iEnd] = 0; s[iEnd] = 0;
+    for (let i = iEnd - 1; i >= i0; i--) {
+      const a0 = (F[i] - SW) / m, a1 = (F[i + 1] - SW) / m;
+      v[i] = v[i + 1] - 0.5 * (a0 + a1) * dt;
+      s[i] = s[i + 1] - 0.5 * (v[i] + v[i + 1]) * dt;
+    }
+    return { v, s };
+  }
+
+  function firstIdx(from, to, fn) { for (let i = from; i < to; i++) if (fn(i)) return i; return -1; }
+
+  /* ------------------------------------------------------------------ */
+  /* Shared phase statistics                                             */
+  /* ------------------------------------------------------------------ */
+  function phaseStats(ctx, i0, i1) {
+    const { F, L, R, v, fs, SW } = ctx;
+    if (i0 == null || i1 == null || i1 <= i0) return null;
+    const dt = 1 / fs;
+    let pk = -Infinity, pkI = i0, sumF = 0, sumV = 0, pPk = 0, sumP = 0, pkL = -Infinity, pkR = -Infinity;
+    for (let i = i0; i <= i1; i++) {
+      if (F[i] > pk) { pk = F[i]; pkI = i; }
+      sumF += F[i];
+      const vv = v ? v[i] : NaN; sumV += vv;
+      const P = F[i] * vv; sumP += P; if (Math.abs(P) > Math.abs(pPk)) pPk = P;
+      if (L) { if (L[i] > pkL) pkL = L[i]; if (R[i] > pkR) pkR = R[i]; }
+    }
+    const nS = i1 - i0 + 1;
+    const out = {
+      dur: (i1 - i0) / fs, avgF: sumF / nS, peakF: pk, peakFIdx: pkI,
+      imp: trapz(F, i0, i1, dt), netImp: trapzFn(i => F[i] - SW, i0, i1, dt),
+      avgV: sumV / nS, avgP: sumP / nS, peakP: pPk
+    };
+    if (L) {
+      out.avgL = mean(L, i0, i1 + 1); out.avgR = mean(R, i0, i1 + 1);
+      out.pkL = pkL; out.pkR = pkR;
+      out.impL = trapz(L, i0, i1, dt); out.impR = trapz(R, i0, i1, dt);
+      out.fAtPkL = L[pkI]; out.fAtPkR = R[pkI];
+    }
+    return out;
+  }
+
+  /* Time to stabilisation (Hawkin): from touchdown to the start of >= hold s with |F - SW| <= band*SW */
+  function timeToStab(F, fs, SW, td, band, hold) {
+    const n = F.length, H = Math.round(hold * fs), lim = band * SW;
+    let run = 0;
+    for (let i = td; i < n; i++) {
+      if (Math.abs(F[i] - SW) <= lim) { run++; if (run >= H) { const start = i - H + 1; return { idx: start, tts: (start - td) / fs, steadySD: sd(F, start, start + H) }; } }
+      else run = 0;
+    }
+    return null;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Main entry                                                          */
+  /* ------------------------------------------------------------------ */
+  function analyse(rec, type, opts) {
+    const S = Object.assign({}, DEFAULTS, opts || {});
+    const fs = rec.fs, n = rec.plates[0].fz.length, g = S.g;
+    // combined & per-side vertical force
+    let F = new Float64Array(n);
+    rec.plates.forEach(p => { for (let i = 0; i < n; i++) F[i] += p.fz[i]; });
+    let L = null, R = null;
+    if (rec.plates.length === 2) {
+      const li = S.leftPlate === 1 ? 1 : 0;
+      L = Float64Array.from(rec.plates[li].fz); R = Float64Array.from(rec.plates[1 - li].fz);
+    }
+    if (S.filterHz > 0) { F = butterLowpass(F, fs, S.filterHz); if (L) { L = butterLowpass(L, fs, S.filterHz); R = butterLowpass(R, fs, S.filterHz); } }
+    const t = Float64Array.from({ length: n }, (_, i) => i / fs);
+    const ctx = { F, L, R, fs, g, S, n, t, warnings: [], events: {}, phases: [], metrics: {}, notes: [] };
+    type = type || classify(F, fs);
+    ctx.type = type;
+    try {
+      ({ CMJ: anCMJ, SJ: anSJ, DJ: anDJ, RES: anCatch, DL: anCatch, IMTP: anIMTP, RJ: anRJ }[type] || anFree)(ctx);
+    } catch (err) {
+      ctx.error = err.message || String(err);
+    }
+    return ctx;
+  }
+
+  /* Flight detection with Lake refinement; returns flights + threshold used */
+  function detectFlights(ctx) {
+    const { F, fs, S } = ctx;
+    let thr = S.contactThreshold;
+    let fl = findFlights(F, fs, thr, S.minFlight, S.minContact);
+    if (S.useLake && fl.length) {
+      const lt = lakeThreshold(F, fs, fl, S.lakeTrim);
+      if (lt != null && isFinite(lt) && lt < S.contactThreshold * 2.5) {
+        thr = lt;
+        const fl2 = findFlights(F, fs, thr, S.minFlight, S.minContact);
+        if (fl2.length) fl = fl2;
+      }
+    }
+    ctx.flightThreshold = thr;
+    return fl;
+  }
+
+  function setWeigh(ctx, w, label) {
+    ctx.SW = w.mean; ctx.SWsd = w.sd; ctx.mass = w.mean / ctx.g;
+    ctx.weighWin = { s: w.s, e: w.e, label: label || 'Weighing' };
+    ctx.metrics.systemWeight = w.mean; ctx.metrics.systemMass = ctx.mass; ctx.metrics.weighSD = w.sd;
+    if (w.short) ctx.warnings.push('Less than ' + ctx.S.weighWindow + ' s of quiet standing before the movement; weighing used what was available.');
+    if (w.sd > Math.max(10, 0.015 * w.mean)) ctx.warnings.push('Weighing period was not very still (SD ' + w.sd.toFixed(1) + ' N). Onset and integration may be less accurate.');
+  }
+
+  function bodyMassFor(ctx) { return ctx.S.bodyMass && ctx.S.bodyMass > 0 ? ctx.S.bodyMass : ctx.mass; }
+
+  /* Landing after a flight (CMJ, SJ, DJ): Hawkin landing metrics */
+  function landingBlock(ctx, td, v) {
+    const { F, fs, SW, mass, g, S, n } = ctx;
+    const M = ctx.metrics;
+    if (td == null || td >= n - 5) return;
+    ctx.events.touchdown = td;
+    const vtd = v ? v[td] : NaN;
+    let lpEnd = -1;
+    if (v && isFinite(vtd)) lpEnd = firstIdx(td + 1, n, i => v[i] >= 0);
+    const tts = timeToStab(F, fs, SW, td, S.ttsBand, S.ttsHold);
+    const endSearch = lpEnd > 0 ? lpEnd : Math.min(n - 1, td + Math.round(0.5 * fs));
+    const pk = maxIdx(F, td, endSearch + 1);
+    M.peakLandingForce = F[pk];
+    M.relPeakLandingForce = F[pk] / SW;
+    if (ctx.L) { M.leftPeakLandingForce = ctx.L[pk]; M.rightPeakLandingForce = ctx.R[pk]; M.asymPeakLandingForce = asym(ctx.L[pk], ctx.R[pk]); }
+    if (isFinite(vtd)) {
+      M.landingVelocity = vtd;
+      M.landingHeight = vtd * vtd / (2 * g);
+    }
+    if (lpEnd > 0) {
+      ctx.events.landingLow = lpEnd;
+      ctx.phases.push({ name: 'Landing', i0: td, i1: lpEnd, cls: 'landing' });
+      const ps = phaseStats(ctx, td, lpEnd);
+      M.landingPhase = (lpEnd - td) / fs;
+      M.avgLandingForce = ps.avgF;
+      M.landingPerformanceIndex = M.landingHeight / M.landingPhase;
+      const disp = ctx.s ? Math.abs(ctx.s[lpEnd] - ctx.s[td]) : NaN;
+      M.landingDisplacement = disp;
+      M.landingStiffness = disp > 0 ? F[pk] / disp : null;
+      if (ctx.L) { M.leftAvgLandingForce = ps.avgL; M.rightAvgLandingForce = ps.avgR; M.asymAvgLandingForce = asym(ps.avgL, ps.avgR); M.asymLandingImpulse = asym(ps.impL, ps.impR); }
+    }
+    if (tts) {
+      M.timeToStabilisation = tts.tts; M.steadinessSD = tts.steadySD; ctx.events.stable = tts.idx;
+      const s0 = lpEnd > 0 ? lpEnd : td;
+      if (tts.idx > s0 + 2) ctx.phases.push({ name: 'Stabilisation', i0: s0, i1: tts.idx, cls: 'stab' });
+    }
+    else ctx.warnings.push('Time to stabilisation not reached (needs ' + S.ttsHold + ' s within ±' + (S.ttsBand * 100) + '% of system weight).');
+  }
+
+  /* ---------------- CMJ (McMahon et al. 2018; Hawkin metric database) ---------------- */
+  function anCMJ(ctx) {
+    const { F, fs, S, n, g } = ctx;
+    const fl = detectFlights(ctx);
+    if (!fl.length) throw new Error('No flight phase found: check the trial or test type.');
+    const flight = fl.find(f => f.s > fs * 0.3) || fl[0];
+    const to = flight.s, td = flight.e < n ? flight.e : null;
+    const w = weigh(F, fs, to - Math.round(0.3 * fs), S.weighWindow);
+    setWeigh(ctx, w);
+    const SW = ctx.SW, m = ctx.mass;
+    const on = S.override && S.override.onset != null ? { idx: S.override.onset } : onsetForward(F, fs, w, S.onsetSD, S.onsetBack, to);
+    if (!on) throw new Error('Could not find movement onset.');
+    const i0 = on.idx;
+    const { v, s } = integrateForward(F, fs, SW, m, i0, n, g);
+    ctx.v = v; ctx.s = s;
+    Object.assign(ctx.events, { onset: i0, takeoff: to });
+    // peak negative velocity = end of unweighting
+    const pnv = minIdx(v, i0, to);
+    const zero = firstIdx(pnv + 1, to, i => v[i] >= 0);
+    const M = ctx.metrics;
+    const vto = v[to];
+    M.takeoffVelocity = vto;
+    M.jumpHeight = vto > 0 ? vto * vto / (2 * g) : 0;
+    M.jumpMomentum = m * vto;
+    M.peakVelocity = v[maxIdx(v, i0, to + 1)];
+    M.flightTime = td ? (td - to) / fs : null;
+    M.jumpHeightFT = td ? g * Math.pow((td - to) / fs, 2) / 8 : null;
+    M.timeToTakeoff = (to - i0) / fs;
+    M.mRSI = M.jumpHeight / M.timeToTakeoff;
+    if (v[pnv] > -0.02 || zero < 0) {
+      ctx.warnings.push('No clear countermovement found: this looks like a squat jump.');
+    }
+    if (zero > 0) {
+      ctx.events.peakNegVelocity = pnv; ctx.events.minDisplacement = zero;
+      ctx.phases.push({ name: 'Unweighting', i0, i1: pnv, cls: 'unweight' });
+      ctx.phases.push({ name: 'Braking', i0: pnv, i1: zero, cls: 'braking' });
+      ctx.phases.push({ name: 'Propulsion', i0: zero, i1: to, cls: 'propulsion' });
+      const ttt = to - i0;
+      M.unweightingPhase = (pnv - i0) / fs; M.unweightingPct = 100 * (pnv - i0) / ttt;
+      M.brakingPhase = (zero - pnv) / fs; M.brakingPct = 100 * (zero - pnv) / ttt;
+      M.propulsivePhase = (to - zero) / fs; M.propulsivePct = 100 * (to - zero) / ttt;
+      M.peakNegVelocity = v[pnv];
+      M.countermovementDepth = s[zero];
+      M.forceAtMinDisp = F[zero]; M.relForceAtMinDisp = F[zero] / bodyMassFor(ctx);
+      M.stiffness = Math.abs(s[zero]) > 0 ? F[zero] / Math.abs(s[zero]) : null;
+      const um = phaseStats(ctx, i0, pnv);
+      M.unweightingNetImpulse = um.netImp;
+      const b = phaseStats(ctx, pnv, zero);
+      brakingMetrics(ctx, b, pnv, zero, '');
+      const p = phaseStats(ctx, zero, to);
+      propulsiveMetrics(ctx, p, zero, to);
+      M.impulseRatio = p.netImp / b.netImp;
+      M.positiveNetImpulse = trapzFn(i => Math.max(0, F[i] - SW), i0, to, 1 / fs);
+      M.positiveImpulse = trapzFn(i => F[i] > SW ? F[i] : 0, i0, to, 1 / fs);
+    }
+    landingBlock(ctx, td, v);
+  }
+
+  function brakingMetrics(ctx, b, i0, i1, pre) {
+    const M = ctx.metrics, bm = bodyMassFor(ctx);
+    M[pre + 'avgBrakingForce'] = b.avgF; M[pre + 'peakBrakingForce'] = b.peakF;
+    M[pre + 'relAvgBrakingForce'] = b.avgF / bm; M[pre + 'relPeakBrakingForce'] = b.peakF / bm;
+    M[pre + 'brakingImpulse'] = b.imp; M[pre + 'brakingNetImpulse'] = b.netImp; M[pre + 'relBrakingNetImpulse'] = b.netImp / bm;
+    M[pre + 'brakingRFD'] = (ctx.F[i1] - ctx.F[i0]) / ((i1 - i0) / ctx.fs);
+    M[pre + 'avgBrakingVelocity'] = b.avgV; M[pre + 'avgBrakingPower'] = Math.abs(b.avgP); M[pre + 'peakBrakingPower'] = Math.abs(b.peakP);
+    M[pre + 'relAvgBrakingPower'] = Math.abs(b.avgP) / bm; M[pre + 'relPeakBrakingPower'] = Math.abs(b.peakP) / bm;
+    if (ctx.L) {
+      M[pre + 'leftAvgBrakingForce'] = b.avgL; M[pre + 'rightAvgBrakingForce'] = b.avgR; M[pre + 'asymAvgBrakingForce'] = asym(b.avgL, b.avgR);
+      M[pre + 'asymBrakingImpulse'] = asym(b.impL, b.impR); M[pre + 'asymPeakBrakingForce'] = asym(b.fAtPkL, b.fAtPkR);
+    }
+  }
+
+  function propulsiveMetrics(ctx, p, i0, i1) {
+    const M = ctx.metrics, bm = bodyMassFor(ctx), fs = ctx.fs, F = ctx.F, SW = ctx.SW;
+    M.avgPropulsiveForce = p.avgF; M.peakPropulsiveForce = p.peakF;
+    M.relAvgPropulsiveForce = p.avgF / bm; M.relPeakPropulsiveForce = p.peakF / bm;
+    M.propulsiveImpulse = p.imp; M.propulsiveNetImpulse = p.netImp; M.relPropulsiveNetImpulse = p.netImp / bm;
+    M.avgPropulsiveVelocity = p.avgV;
+    M.avgPropulsivePower = p.avgP; M.peakPropulsivePower = p.peakP;
+    M.relAvgPropulsivePower = p.avgP / bm; M.relPeakPropulsivePower = p.peakP / bm;
+    const mid = Math.round((i0 + i1) / 2);
+    M.p1PropulsiveImpulse = trapzFn(i => F[i] - SW, i0, mid, 1 / fs);
+    M.p2PropulsiveImpulse = trapzFn(i => F[i] - SW, mid, i1, 1 / fs);
+    M.p1p2Index = M.p2PropulsiveImpulse / M.p1PropulsiveImpulse;
+    if (ctx.L) {
+      M.leftAvgPropulsiveForce = p.avgL; M.rightAvgPropulsiveForce = p.avgR; M.asymAvgPropulsiveForce = asym(p.avgL, p.avgR);
+      M.asymPropulsiveImpulse = asym(p.impL, p.impR); M.asymPeakPropulsiveForce = asym(p.fAtPkL, p.fAtPkR);
+    }
+  }
+
+  /* ---------------- Squat jump ---------------- */
+  function anSJ(ctx) {
+    const { F, fs, S, n, g } = ctx;
+    const fl = detectFlights(ctx);
+    if (!fl.length) throw new Error('No flight phase found.');
+    const flight = fl.find(f => f.s > fs * 0.3) || fl[0];
+    const to = flight.s, td = flight.e < n ? flight.e : null;
+    // weigh before the propulsive rise: end limit = start of the rise toward peak force
+    const pkI = maxIdx(F, Math.max(0, to - Math.round(1.0 * fs)), to);
+    const w = weigh(F, fs, pkI - Math.round(0.25 * fs), S.weighWindow);
+    setWeigh(ctx, w, 'Squat hold');
+    const SW = ctx.SW, m = ctx.mass;
+    const on = S.override && S.override.onset != null ? { idx: S.override.onset } : onsetForward(F, fs, w, S.onsetSD, S.onsetBack, to);
+    if (!on) throw new Error('Could not find movement onset.');
+    const i0 = on.idx;
+    const { v, s } = integrateForward(F, fs, SW, m, i0, n, g);
+    ctx.v = v; ctx.s = s;
+    Object.assign(ctx.events, { onset: i0, takeoff: to });
+    const M = ctx.metrics;
+    // countermovement check (Hawkin flags any dip below SW - 5SD before propulsion)
+    const minF = F[minIdx(F, i0, pkI)];
+    const dip = SW - minF;
+    M.preJumpDip = Math.max(0, dip) / SW * 100;
+    if (dip > Math.max(S.onsetSD * w.sd, S.sjCMTolerance * SW)) ctx.warnings.push('Countermovement detected before the squat jump (dip of ' + dip.toFixed(0) + ' N, ' + (dip / SW * 100).toFixed(1) + '% BW). Hawkin and VALD would flag this trial.');
+    const vto = v[to];
+    M.takeoffVelocity = vto; M.jumpHeight = vto > 0 ? vto * vto / (2 * g) : 0; M.jumpMomentum = m * vto;
+    M.peakVelocity = v[maxIdx(v, i0, to + 1)];
+    M.flightTime = td ? (td - to) / fs : null; M.jumpHeightFT = td ? g * Math.pow((td - to) / fs, 2) / 8 : null;
+    M.timeToTakeoff = (to - i0) / fs; M.mRSI = M.jumpHeight / M.timeToTakeoff;
+    ctx.phases.push({ name: 'Propulsion', i0, i1: to, cls: 'propulsion' });
+    const p = phaseStats(ctx, i0, to);
+    M.propulsivePhase = (to - i0) / fs;
+    propulsiveMetrics(ctx, p, i0, to);
+    // early RFD from onset (useful for SJ: Hawkin reports force/impulse; RFD bands are standard in the literature)
+    rfdBands(ctx, i0, [50, 100, 200], 'sj');
+    landingBlock(ctx, td, v);
+  }
+
+  function rfdBands(ctx, i0, bands, pre) {
+    const { F, fs, SW } = ctx, M = ctx.metrics;
+    for (const b of bands) {
+      const i = i0 + Math.round(b / 1000 * fs);
+      if (i >= F.length) continue;
+      M[pre + 'F' + b] = F[i];
+      M[pre + 'RFD' + b] = (F[i] - F[i0]) / (b / 1000);
+      M[pre + 'NetImp' + b] = trapzFn(k => F[k] - SW, i0, i, 1 / fs);
+    }
+  }
+
+  /* ---------------- Drop jump (reverse integration; Baca 1999, Hawkin 2025) ---------------- */
+  function anDJ(ctx) {
+    const { F, fs, S, n, g } = ctx;
+    const fl = detectFlights(ctx);
+    const startsOff = fl.length && fl[0].s === 0;
+    if (!startsOff) throw new Error('Drop jump should start with the athlete off the plate (on the box).');
+    const contact = fl[0].e;
+    const fl2 = fl.find(f => f.s > contact);
+    if (!fl2) throw new Error('No flight after the contact: did the athlete jump?');
+    const to = fl2.s, td = fl2.e < n ? fl2.e : null;
+    const M = ctx.metrics;
+    Object.assign(ctx.events, { contact, takeoff: to });
+    // bodyweight + velocity
+    const we = weighEnd(F, fs, S.weighWindow);
+    const still = td && we.sd < Math.max(10, 0.015 * we.mean) && we.mean > 200;
+    let method, v, s;
+    if (S.bodyMass > 0 && !still) { ctx.SW = S.bodyMass * g; ctx.SWsd = 0; ctx.mass = S.bodyMass; }
+    else setWeigh(ctx, we, 'Final still second');
+    ctx.metrics.systemWeight = ctx.SW; ctx.metrics.systemMass = ctx.mass;
+    const SW = ctx.SW, m = ctx.mass;
+    if (still) {
+      method = 'Reverse integration (final still second)';
+      ({ v, s } = integrateReverse(F, fs, SW, m, 0, n - 1));
+      for (let i = 0; i < contact; i++) { v[i] = NaN; s[i] = NaN; }
+    } else if (td) {
+      method = 'Flight-time method';
+      const ft = (td - to) / fs; const vto = g * ft / 2;
+      v = new Float64Array(n).fill(NaN); s = new Float64Array(n).fill(NaN);
+      v[to] = vto; s[to] = 0;
+      for (let i = to - 1; i >= contact; i--) { v[i] = v[i + 1] - 0.5 * ((F[i] - SW) + (F[i + 1] - SW)) / m / fs; s[i] = s[i + 1] - 0.5 * (v[i] + v[i + 1]) / fs; }
+      for (let i = to + 1; i < n; i++) { v[i] = v[i - 1] + 0.5 * ((F[i - 1] - SW) + (F[i] - SW)) / m / fs; s[i] = s[i - 1] + 0.5 * (v[i - 1] + v[i]) / fs; }
+      ctx.warnings.push('Athlete was not still for the final second: flight-time method used (Hawkin fallback 1).');
+    } else if (S.dropHeight > 0) {
+      method = 'Box height method';
+      const vtd = -Math.sqrt(2 * g * S.dropHeight);
+      const r = integrateForward(F, fs, SW, m, contact, n, g); v = r.v; s = r.s;
+      for (let i = contact; i < n; i++) v[i] += vtd;
+      ctx.warnings.push('Box height method used: assumes drop height = box height (Hawkin fallback 2).');
+    } else throw new Error('Cannot integrate: athlete not still at the end, no landing on the plate and no box height entered.');
+    // re-zero displacement at contact
+    const s0 = s[contact]; for (let i = contact; i < n; i++) s[i] -= s0;
+    ctx.v = v; ctx.s = s; ctx.velocityMethod = method;
+    const vtd = v[contact];
+    M.contactVelocity = vtd; M.dropHeight = vtd * vtd / (2 * g);
+    if (S.dropHeight) M.boxHeight = S.dropHeight;
+    const zero = firstIdx(contact + 1, to, i => v[i] >= 0);
+    const vto = v[to];
+    M.contactTime = (to - contact) / fs;
+    M.flightTime = td ? (td - to) / fs : null;
+    M.takeoffVelocity = vto; M.jumpHeight = vto > 0 ? vto * vto / (2 * g) : 0; M.jumpMomentum = m * vto;
+    M.jumpHeightFT = td ? g * Math.pow((td - to) / fs, 2) / 8 : null;
+    M.RSI = (M.jumpHeightFT != null ? M.jumpHeightFT : M.jumpHeight) / M.contactTime; // Flanagan & Comyns (2008): flight-time JH / contact time
+    M.RSI_TOV = M.jumpHeight / M.contactTime;
+    M.peakVelocity = v[maxIdx(v, contact, to + 1)];
+    if (M.contactTime > 0.25) ctx.notes.push('Contact time > 250 ms: this is a slow SSC drop jump (Flanagan & Comyns 2008).');
+    if (zero > 0) {
+      ctx.events.minDisplacement = zero;
+      ctx.phases.push({ name: 'Braking', i0: contact, i1: zero, cls: 'braking' });
+      ctx.phases.push({ name: 'Propulsion', i0: zero, i1: to, cls: 'propulsion' });
+      M.brakingPhase = (zero - contact) / fs; M.brakingPct = 100 * (zero - contact) / (to - contact);
+      M.propulsivePhase = (to - zero) / fs; M.propulsivePct = 100 * (to - zero) / (to - contact);
+      const b = phaseStats(ctx, contact, zero); brakingMetrics(ctx, b, contact, zero, '');
+      const p = phaseStats(ctx, zero, to); propulsiveMetrics(ctx, p, zero, to);
+      M.countermovementDepth = s[zero]; M.forceAtMinDisp = F[zero]; M.relForceAtMinDisp = F[zero] / bodyMassFor(ctx);
+      M.stiffness = Math.abs(s[zero]) > 0 ? F[zero] / Math.abs(s[zero]) : null;
+      M.impulseRatio = p.netImp / b.netImp;
+      // impact peak: first local maximum after contact that is followed by a 10% BW drop
+      const ip = impactPeak(F, contact, zero, SW);
+      if (ip != null) { M.impactPeak = F[ip]; M.timeToImpactPeak = (ip - contact) / fs; ctx.events.impactPeak = ip; }
+      const pk = maxIdx(F, contact, zero + 1); M.timeToPeakBrakingForce = (pk - contact) / fs;
+      // spring-like correlation (Hawkin): Pearson r between force and displacement during contact (negated)
+      M.springLikeCorrelation = -pearson(F, s, contact, to);
+    }
+    landingBlock(ctx, td, v);
+  }
+
+  function impactPeak(F, i0, i1, SW) {
+    for (let i = i0 + 1; i < i1 - 1; i++) {
+      if (F[i] >= F[i - 1] && F[i] > F[i + 1] && F[i] > SW) {
+        // confirm a drop of >=10% SW within 30 samples
+        let dropped = false; for (let k = i + 1; k < Math.min(i1, i + 40); k++) { if (F[i] - F[k] >= 0.1 * SW) { dropped = true; break; } if (F[k] > F[i]) break; }
+        if (dropped) return i;
+      }
+    }
+    return null;
+  }
+
+  function pearson(a, b, s, e) {
+    const ma = mean(a, s, e), mb = mean(b, s, e); let num = 0, da = 0, db = 0;
+    for (let i = s; i < e; i++) { const x = a[i] - ma, y = b[i] - mb; num += x * y; da += x * x; db += y * y; }
+    return num / Math.sqrt(da * db);
+  }
+
+  /* ---------------- Reflexive eccentric drop catch (RES) and drop landing (DL) ----------------
+     If the athlete starts standing still on the plate (drop catch / loaded drop), forward integration
+     from quiet stance is used; reverse integration from the final still second is computed as a check.
+     If the athlete starts off the plate (box drop landing), reverse integration is used (Hawkin). */
+  function anCatch(ctx) {
+    const { F, fs, S, n, g } = ctx;
+    const M = ctx.metrics;
+    const fl = detectFlights(ctx);
+    const startsOff = fl.length && fl[0].s === 0;
+    let td, to = null, v, s, i0 = null;
+    if (!startsOff) {
+      // athlete starts on the plate (reflexive eccentric drop / catch)
+      const firstFl = fl.find(f => f.s > fs * 0.3);
+      // the drop: either a flight (feet leave plate) or a big unweighting without flight
+      let anchor;
+      if (firstFl) anchor = firstFl.s;
+      else {
+        // no flight: find the deepest unweighting
+        anchor = minIdx(F, Math.round(0.5 * fs), n - Math.round(0.5 * fs));
+      }
+      const w = weigh(F, fs, anchor - Math.round(0.3 * fs), S.weighWindow);
+      setWeigh(ctx, w, 'Quiet stance (system weight)');
+      const on = S.override && S.override.onset != null ? { idx: S.override.onset } : onsetForward(F, fs, w, S.onsetSD, S.onsetBack, anchor);
+      if (!on) throw new Error('Could not find the start of the drop.');
+      i0 = on.idx; ctx.events.onset = i0;
+      ({ v, s } = integrateForward(F, fs, ctx.SW, ctx.mass, i0, n, g));
+      if (firstFl) {
+        to = firstFl.s; td = firstFl.e < n ? firstFl.e : null;
+        ctx.events.takeoff = to;
+        if (td == null) throw new Error('No touchdown found after the drop.');
+        M.flightTime = (td - to) / fs;
+        ctx.phases.push({ name: 'Drop initiation', i0, i1: to, cls: 'unweight' });
+        ctx.phases.push({ name: 'Free fall', i0: to, i1: td, cls: 'flight' });
+        M.dropInitiationTime = (to - i0) / fs;
+        M.takeoffVelocity = v[to];
+      } else {
+        // no flight: contact proxy = peak negative velocity (where net force turns positive)
+        td = minIdx(v, i0, n - 1);
+        ctx.notes.push('Feet did not leave the plate: catch phase starts at peak downward velocity.');
+        ctx.phases.push({ name: 'Drop initiation', i0, i1: td, cls: 'unweight' });
+        M.dropInitiationTime = (td - i0) / fs;
+      }
+      M.minDropForce = F[minIdx(F, i0, td)];
+      ctx.velocityMethod = 'Forward integration from quiet stance';
+      // reverse-integration check (needs a still final second)
+      const we = weighEnd(F, fs, S.weighWindow);
+      if (we.sd < Math.max(10, 0.015 * we.mean)) {
+        const r = integrateReverse(F, fs, ctx.SW, ctx.mass, td, n - 1);
+        M.contactVelocityReverse = r.v[td];
+        M.integrationAgreement = Math.abs(r.v[td] - v[td]);
+        M.endWeightDiff = we.mean - ctx.SW;
+        if (Math.abs(we.mean - ctx.SW) > Math.max(15, 0.02 * ctx.SW)) ctx.warnings.push('System weight at the end differs from the start by ' + (we.mean - ctx.SW).toFixed(0) + ' N: did the athlete or load change? Check the trial.');
+      }
+    } else {
+      // box drop landing: reverse integration from the final still second
+      td = fl[0].e;
+      const we = weighEnd(F, fs, S.weighWindow);
+      if (!(we.sd < Math.max(10, 0.015 * we.mean))) ctx.warnings.push('Athlete not fully still in the final second: reverse integration may be less accurate.');
+      setWeigh(ctx, we, 'Final still second');
+      if (S.bodyMass > 0) { /* body mass only used for relative metrics */ }
+      ({ v, s } = integrateReverse(F, fs, ctx.SW, ctx.mass, td, n - 1));
+      ctx.velocityMethod = 'Reverse integration (final still second)';
+      if (S.dropHeight) M.boxHeight = S.dropHeight;
+    }
+    // re-zero displacement at touchdown
+    const s0 = s[td]; for (let i = 0; i < n; i++) if (isFinite(s[i])) s[i] -= s0;
+    ctx.v = v; ctx.s = s;
+    ctx.events.touchdown = td;
+    catchMetrics(ctx, td, i0);
+  }
+
+  function catchMetrics(ctx, td, i0) {
+    const { F, fs, S, n, g, v, s, SW, mass } = ctx;
+    const M = ctx.metrics;
+    const bm = bodyMassFor(ctx);
+    // load
+    if (S.bodyMass > 0) {
+      M.bodyMass = S.bodyMass;
+      M.externalLoad = mass - S.bodyMass;
+      M.externalLoadPct = 100 * (mass - S.bodyMass) / S.bodyMass;
+    }
+    const vtd = v[td];
+    M.contactVelocity = vtd;
+    M.landingHeight = vtd * vtd / (2 * g);
+    const pnvI = minIdx(v, i0 != null ? i0 : td, Math.min(n, td + Math.round(0.3 * fs)));
+    M.peakDownwardVelocity = v[pnvI];
+    ctx.events.peakNegVelocity = pnvI;
+    const low = firstIdx(td + 1, n, i => v[i] >= 0);
+    if (low < 0) throw new Error('Velocity never returned to zero after touchdown: check the weighing period.');
+    ctx.events.lowestPoint = low;
+    ctx.phases.push({ name: 'Impact / braking', i0: td, i1: low, cls: 'braking' });
+    const ps = phaseStats(ctx, td, low);
+    M.impactPhase = (low - td) / fs;                     // Hawkin "Landing phase" / time to stop
+    // Robust companion: time to remove 90% of the contact velocity (less sensitive to integration drift near v = 0)
+    const i90 = firstIdx(pnvI, low + 1, i => v[i] >= 0.1 * v[pnvI]);
+    if (i90 > 0) { M.timeTo90Stop = (i90 - td) / fs; ctx.events.stop90 = i90; }
+    M.landingPerformanceIndex = M.landingHeight / M.impactPhase;
+    M.peakForce = ps.peakF; M.relPeakForce = ps.peakF / bm; M.peakForceBW = ps.peakF / SW;
+    M.timeToPeakForce = (ps.peakFIdx - td) / fs; ctx.events.peakForce = ps.peakFIdx;
+    M.avgImpactForce = ps.avgF; M.relAvgImpactForce = ps.avgF / bm;
+    M.impactImpulse = ps.imp; M.impactNetImpulse = ps.netImp; M.relImpactNetImpulse = ps.netImp / bm;
+    M.impactRFD = (ps.peakF - F[td]) / Math.max(1 / fs, (ps.peakFIdx - td) / fs);
+    M.avgImpactVelocity = ps.avgV;
+    M.peakImpactPower = Math.abs(ps.peakP); M.avgImpactPower = Math.abs(ps.avgP);
+    M.relPeakImpactPower = M.peakImpactPower / bm; M.relAvgImpactPower = M.avgImpactPower / bm;
+    M.eccentricWork = Math.abs(trapzFn(i => F[i] * v[i], td, low, 1 / fs)); M.relEccentricWork = M.eccentricWork / bm;
+    M.stoppingDistance = Math.abs(s[low] - s[td]);
+    M.stabilityDepth = i0 != null ? (s[low] - (isFinite(s[i0]) ? s[i0] : 0)) : null;  // COM displacement from standing to lowest point
+    M.verticalStiffness = M.stoppingDistance > 0 ? ps.peakF / M.stoppingDistance : null; // McMahon et al. (2012) k_vert
+    M.avgDeceleration = Math.abs(vtd) / M.impactPhase / g;   // in g
+    M.peakDeceleration = (ps.peakF - SW) / mass / g;          // in g
+    const ip = impactPeak(F, td, low, SW);
+    if (ip != null) { M.impactPeak = F[ip]; M.timeToImpactPeak = (ip - td) / fs; ctx.events.impactPeak = ip; }
+    // early braking (reflexive eccentric focus): force, RFD and net impulse 50/100 ms after touchdown
+    for (const b of [50, 100]) {
+      const i = td + Math.round(b / 1000 * fs);
+      if (i < n) {
+        M['F' + b] = F[i];
+        M['RFD' + b] = (F[i] - F[td]) / (b / 1000);
+        M['netImp' + b] = trapzFn(k => F[k] - SW, td, i, 1 / fs);
+        M['brakingFrontLoad' + b] = 100 * M['netImp' + b] / (mass * Math.abs(vtd));
+      }
+    }
+    // braking half split (like P1|P2): net impulse in 1st vs 2nd half of the impact phase
+    const mid = Math.round((td + low) / 2);
+    M.b1Impulse = trapzFn(k => F[k] - SW, td, mid, 1 / fs); M.b2Impulse = trapzFn(k => F[k] - SW, mid, low, 1 / fs);
+    M.b1b2Index = M.b1Impulse / M.b2Impulse;
+    if (ctx.L) {
+      M.leftPeakForce = ps.fAtPkL; M.rightPeakForce = ps.fAtPkR; M.asymPeakForce = asym(ps.fAtPkL, ps.fAtPkR);
+      M.leftAvgImpactForce = ps.avgL; M.rightAvgImpactForce = ps.avgR; M.asymAvgImpactForce = asym(ps.avgL, ps.avgR);
+      M.asymImpactImpulse = asym(ps.impL, ps.impR);
+      // L/R impact RFD
+      const pl = maxIdx(ctx.L, td, low + 1), pr = maxIdx(ctx.R, td, low + 1);
+      M.leftImpactRFD = (ctx.L[pl] - ctx.L[td]) / Math.max(1 / fs, (pl - td) / fs);
+      M.rightImpactRFD = (ctx.R[pr] - ctx.R[td]) / Math.max(1 / fs, (pr - td) / fs);
+      M.asymImpactRFD = asym(M.leftImpactRFD, M.rightImpactRFD);
+    }
+    // stabilisation
+    const tts = timeToStab(F, fs, SW, td, S.ttsBand, S.ttsHold);
+    if (tts) {
+      M.timeToStabilisation = tts.tts; M.steadinessSD = tts.steadySD;
+      M.stabilisationPhase = Math.max(0, (tts.idx - low) / fs);
+      ctx.events.stable = tts.idx;
+      if (tts.idx > low + 2) {
+        ctx.phases.push({ name: 'Stabilisation', i0: low, i1: tts.idx, cls: 'stab' });
+        const st = phaseStats(ctx, low, tts.idx);
+        M.avgStabilisationForce = st.avgF;
+        if (ctx.L) M.asymAvgStabilisationForce = asym(st.avgL, st.avgR);
+      } else ctx.notes.push('Force was back within ±' + (S.ttsBand * 100) + '% of system weight before velocity reached zero (COM still creeping down slowly).');
+    } else ctx.warnings.push('Did not stabilise (needs ' + S.ttsHold + ' s within ±' + (S.ttsBand * 100) + '% of system weight).');
+    // consistency check: braking net impulse should equal m·|v_td|
+    M.impulseCheck = ps.netImp - mass * Math.abs(vtd);
+  }
+
+  /* ---------------- IMTP / isometric ---------------- */
+  function anIMTP(ctx) {
+    const { F, fs, S, n } = ctx;
+    const M = ctx.metrics;
+    const pk = maxIdx(F, 0, n);
+    // the pull = first time force passes halfway between the starting level and peak force
+    const F0 = mean(F, 0, Math.min(n, Math.round(0.3 * fs)));
+    const half = firstIdx(0, n, i => F[i] > F0 + 0.5 * (F[pk] - F0));
+    const w = weigh(F, fs, Math.max(Math.round(0.3 * fs), half - Math.round(0.2 * fs)), S.weighWindow);
+    setWeigh(ctx, w, 'Weighing (incl. pre-tension)');
+    const SW = ctx.SW, thr = SW + S.onsetSD * w.sd;
+    let raw;
+    if (S.override && S.override.onset != null) raw = S.override.onset;
+    else { raw = half; while (raw > w.e && F[raw - 1] > thr) raw--; }
+    const i0 = Math.max(0, raw - Math.round(S.imtpOnsetBack * fs));
+    ctx.events.onset = i0; ctx.events.peakForce = pk;
+    let end = firstIdx(pk, n, i => F[i] < thr); if (end < 0) end = n - 1;
+    ctx.events.end = end;
+    ctx.phases.push({ name: 'Pull', i0, i1: end, cls: 'propulsion' });
+    const bm = bodyMassFor(ctx);
+    M.peakForce = F[pk]; M.netPeakForce = F[pk] - SW; M.relPeakForce = F[pk] / bm; M.relNetPeakForce = (F[pk] - SW) / bm;
+    M.timeToPeakForce = (pk - i0) / fs; M.lengthOfPull = (end - i0) / fs;
+    for (const b of [50, 100, 150, 200, 250]) {
+      const i = i0 + Math.round(b / 1000 * fs); if (i >= n) continue;
+      M['F' + b] = F[i]; M['netF' + b] = F[i] - SW; M['relF' + b] = F[i] / bm;
+      M['RFD' + b] = (F[i] - F[i0]) / (b / 1000);
+      M['imp' + b] = trapz(F, i0, i, 1 / fs); M['netImp' + b] = trapzFn(k => F[k] - SW, i0, i, 1 / fs);
+    }
+    // peak RFD in 20 ms windows (Haff et al. 2015)
+    let pr = -Infinity; const wn = Math.round(0.02 * fs);
+    for (let i = i0; i + wn <= pk; i++) { const r = (F[i + wn] - F[i]) / 0.02; if (r > pr) pr = r; }
+    M.peakRFD20 = pr;
+    if (ctx.L) { M.leftPeakForce = ctx.L[maxIdx(ctx.L, i0, end)]; M.rightPeakForce = ctx.R[maxIdx(ctx.R, i0, end)]; M.asymPeakForce = asym(M.leftPeakForce, M.rightPeakForce); }
+    if (w.sd > 0.02 * SW) ctx.warnings.push('Pre-tension was not steady (Comfort et al. 2019 recommend a stable pre-tension).');
+  }
+
+  /* ---------------- Multi rebound (10/5, pogos) ---------------- */
+  function anRJ(ctx) {
+    const { F, fs, n, g, S } = ctx;
+    const M = ctx.metrics;
+    const fl = detectFlights(ctx);
+    if (fl.length < 2) throw new Error('Need at least two flights for a rebound test.');
+    const first = fl[0].s === 0 ? fl[1] : fl[0];
+    const w = weigh(F, fs, Math.max(10, first.s - Math.round(0.4 * fs)), S.weighWindow);
+    setWeigh(ctx, w);
+    const jumps = [];
+    for (let k = 0; k + 1 < fl.length; k++) {
+      const c0 = fl[k].e, c1 = fl[k + 1].s;
+      if (fl[k].s === 0 && k === 0 && fl[0].e === c0 && false) continue;
+      if (fl[k + 1].e >= n) continue; // final flight must land
+      const ct = (c1 - c0) / fs, ft = (fl[k + 1].e - fl[k + 1].s) / fs;
+      if (ct > 1.0) continue;
+      const jh = g * ft * ft / 8;
+      jumps.push({ contact: c0, takeoff: c1, ct, ft, jh, rsi: jh / ct, pk: F[maxIdx(F, c0, c1)] });
+      ctx.phases.push({ name: 'Contact ' + (jumps.length), i0: c0, i1: c1, cls: jumps.length % 2 ? 'braking' : 'propulsion' });
+    }
+    if (!jumps.length) throw new Error('No rebound contacts found.');
+    ctx.jumps = jumps;
+    const byRSI = jumps.slice().sort((a, b) => b.rsi - a.rsi);
+    const avg = (arr, k) => arr.reduce((a, b) => a + b[k], 0) / arr.length;
+    M.numberOfJumps = jumps.length;
+    M.peakRSI = byRSI[0].rsi; M.avgRSI = avg(jumps, 'rsi');
+    M.top3RSI = avg(byRSI.slice(0, 3), 'rsi'); M.top5RSI = avg(byRSI.slice(0, 5), 'rsi');
+    M.peakJumpHeight = Math.max(...jumps.map(j => j.jh)); M.avgJumpHeight = avg(jumps, 'jh');
+    M.top5JumpHeight = avg(byRSI.slice(0, 5), 'jh');
+    M.avgContactTime = avg(jumps, 'ct'); M.top5ContactTime = avg(byRSI.slice(0, 5), 'ct');
+    M.avgFlightTime = avg(jumps, 'ft');
+    M.peakForce = Math.max(...jumps.map(j => j.pk));
+    M.totalContactTime = jumps.reduce((a, b) => a + b.ct, 0); M.totalFlightTime = jumps.reduce((a, b) => a + b.ft, 0);
+  }
+
+  function anFree(ctx) {
+    const { F, fs, n } = ctx, M = ctx.metrics;
+    const pk = maxIdx(F, 0, n);
+    M.peakForce = F[pk]; M.avgForce = mean(F, 0, n); M.sdForce = sd(F, 0, n);
+    ctx.events.peakForce = pk;
+    if (ctx.L) { M.leftAvgForce = mean(ctx.L, 0, n); M.rightAvgForce = mean(ctx.R, 0, n); M.asymAvgForce = asym(M.leftAvgForce, M.rightAvgForce); }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Metric dictionary: label, unit, decimals, definition, reference     */
+  /* ------------------------------------------------------------------ */
+  const H = 'Hawkin Dynamics metric database', MC18 = 'McMahon et al. (2018)', V = 'VALD ForceDecks';
+  const MD = {
+    systemWeight: ['System weight', 'N', 0, 'Mean vertical force over the quietest 1 s before the movement (athlete + any load).', MC18],
+    systemMass: ['System mass', 'kg', 1, 'System weight / g (9.81 m/s²).', MC18],
+    weighSD: ['Weighing SD', 'N', 1, 'SD of force during the weighing window; used for the 5 SD onset threshold.', 'Owen et al. (2014)'],
+    bodyMass: ['Body mass (athlete)', 'kg', 1, 'Athlete body mass from an unloaded trial or typed in.', ''],
+    externalLoad: ['External load', 'kg', 1, 'System mass − athlete body mass.', ''],
+    externalLoadPct: ['External load', '%BM', 0, 'External load as a % of body mass.', ''],
+    takeoffVelocity: ['Takeoff velocity', 'm/s', 2, 'COM velocity at take-off from forward integration of net force.', 'Moir (2008)'],
+    jumpHeight: ['Jump height (TOV)', 'cm', 1, 'v_takeoff² / 2g. Impulse-momentum method, the Hawkin/VALD default.', 'Moir (2008); ' + H],
+    jumpHeightFT: ['Jump height (flight time)', 'cm', 1, 'g·t_flight² / 8.', 'Linthorne (2001)'],
+    jumpMomentum: ['Jump momentum', 'kg·m/s', 1, 'System mass × takeoff velocity.', H],
+    peakVelocity: ['Peak velocity', 'm/s', 2, 'Highest upward COM velocity before take-off.', H],
+    flightTime: ['Flight time', 'ms', 0, 'Take-off to touchdown (Lake et al. 2018 threshold).', 'Lake et al. (2018)'],
+    timeToTakeoff: ['Time to takeoff', 'ms', 0, 'Movement onset to take-off.', H],
+    mRSI: ['mRSI', '', 2, 'Jump height (TOV) / time to takeoff.', 'Ebben & Petushek (2010)'],
+    unweightingPhase: ['Unweighting phase', 'ms', 0, 'Onset to peak negative velocity (net force back to zero).', MC18],
+    unweightingPct: ['Unweighting phase', '%', 0, '% of time to takeoff.', H],
+    brakingPhase: ['Braking phase', 'ms', 0, 'Peak negative velocity to zero velocity (lowest COM point).', MC18],
+    brakingPct: ['Braking phase', '%', 0, '% of time to takeoff (or contact time).', H],
+    propulsivePhase: ['Propulsive phase', 'ms', 0, 'Zero velocity to take-off.', MC18],
+    propulsivePct: ['Propulsive phase', '%', 0, '% of time to takeoff (or contact time).', H],
+    peakNegVelocity: ['Peak braking velocity', 'm/s', 2, 'Most negative COM velocity before take-off.', H],
+    countermovementDepth: ['Countermovement depth', 'cm', 1, 'COM displacement at zero velocity.', MC18],
+    forceAtMinDisp: ['Force at min displacement', 'N', 0, 'Force at the lowest COM point.', H],
+    relForceAtMinDisp: ['Relative force at min displacement', 'N/kg', 1, 'Force at the lowest point / body mass.', H],
+    stiffness: ['Stiffness', 'N/m', 0, 'Force at min displacement / countermovement depth.', H],
+    unweightingNetImpulse: ['Unweighting net impulse', 'N·s', 1, '∫(F − SW) dt over the unweighting phase.', MC18],
+    avgBrakingForce: ['Avg braking force', 'N', 0, 'Mean force in the braking phase.', H],
+    peakBrakingForce: ['Peak braking force', 'N', 0, 'Peak force in the braking phase.', H],
+    relAvgBrakingForce: ['Avg relative braking force', 'N/kg', 1, '', H],
+    relPeakBrakingForce: ['Peak relative braking force', 'N/kg', 1, '', H],
+    brakingImpulse: ['Braking impulse', 'N·s', 1, '∫F dt over the braking phase.', H],
+    brakingNetImpulse: ['Braking net impulse', 'N·s', 1, '∫(F − SW) dt over the braking phase.', H],
+    relBrakingNetImpulse: ['Relative braking net impulse', 'N·s/kg', 2, '', H],
+    brakingRFD: ['Braking RFD', 'N/s', 0, '(F at end − F at start of braking) / braking duration.', H],
+    avgBrakingVelocity: ['Avg braking velocity', 'm/s', 2, 'Mean COM velocity in the braking phase.', H],
+    avgBrakingPower: ['Avg braking power', 'W', 0, '|mean(F·v)| in the braking phase.', H],
+    peakBrakingPower: ['Peak braking power', 'W', 0, '|peak(F·v)| in the braking phase.', H],
+    relAvgBrakingPower: ['Avg relative braking power', 'W/kg', 1, '', H],
+    relPeakBrakingPower: ['Peak relative braking power', 'W/kg', 1, '', H],
+    leftAvgBrakingForce: ['Left avg braking force', 'N', 0, '', H], rightAvgBrakingForce: ['Right avg braking force', 'N', 0, '', H],
+    asymAvgBrakingForce: ['L/R avg braking force', '%', 1, 'Asymmetry (R − L)/max(R,L) × 100. + = right higher.', V],
+    asymBrakingImpulse: ['L/R braking impulse', '%', 1, 'Asymmetry index of braking impulse.', V],
+    asymPeakBrakingForce: ['L/R force at peak braking force', '%', 1, '', V],
+    avgPropulsiveForce: ['Avg propulsive force', 'N', 0, '', H], peakPropulsiveForce: ['Peak propulsive force', 'N', 0, '', H],
+    relAvgPropulsiveForce: ['Avg relative propulsive force', 'N/kg', 1, '', H], relPeakPropulsiveForce: ['Peak relative propulsive force', 'N/kg', 1, '', H],
+    propulsiveImpulse: ['Propulsive impulse', 'N·s', 1, '∫F dt over the propulsive phase.', H],
+    propulsiveNetImpulse: ['Propulsive net impulse', 'N·s', 1, '∫(F − SW) dt over the propulsive phase.', H],
+    relPropulsiveNetImpulse: ['Relative propulsive net impulse', 'N·s/kg', 2, '', H],
+    avgPropulsiveVelocity: ['Avg propulsive velocity', 'm/s', 2, '', H],
+    avgPropulsivePower: ['Avg propulsive power', 'W', 0, 'Mean F·v in the propulsive phase.', H],
+    peakPropulsivePower: ['Peak propulsive power', 'W', 0, '', H],
+    relAvgPropulsivePower: ['Avg relative propulsive power', 'W/kg', 1, '', H], relPeakPropulsivePower: ['Peak relative propulsive power', 'W/kg', 1, '', H],
+    p1PropulsiveImpulse: ['P1 propulsive impulse', 'N·s', 1, 'Net impulse, first half of the propulsive phase.', H],
+    p2PropulsiveImpulse: ['P2 propulsive impulse', 'N·s', 1, 'Net impulse, second half of the propulsive phase.', H],
+    p1p2Index: ['P1|P2 index', '', 2, 'P2 / P1 net impulse.', H],
+    leftAvgPropulsiveForce: ['Left avg propulsive force', 'N', 0, '', H], rightAvgPropulsiveForce: ['Right avg propulsive force', 'N', 0, '', H],
+    asymAvgPropulsiveForce: ['L/R avg propulsive force', '%', 1, '', V], asymPropulsiveImpulse: ['L/R propulsive impulse', '%', 1, '', V], asymPeakPropulsiveForce: ['L/R force at peak propulsive force', '%', 1, '', V],
+    impulseRatio: ['Impulse ratio', '', 2, 'Propulsive net impulse / braking net impulse.', H],
+    positiveImpulse: ['Positive impulse', 'N·s', 1, '∫F dt where F > SW, onset to take-off.', H],
+    positiveNetImpulse: ['Positive net impulse', 'N·s', 1, '∫(F − SW) dt where F > SW.', H],
+    preJumpDip: ['Pre-jump dip', '%BW', 1, 'Largest dip below system weight before the squat jump (countermovement check).', H],
+    sjF50: ['Force at 50 ms', 'N', 0, '', ''], sjF100: ['Force at 100 ms', 'N', 0, '', ''], sjF200: ['Force at 200 ms', 'N', 0, '', ''],
+    sjRFD50: ['RFD 0–50 ms', 'N/s', 0, '', 'Maffiuletti et al. (2016)'], sjRFD100: ['RFD 0–100 ms', 'N/s', 0, '', 'Maffiuletti et al. (2016)'], sjRFD200: ['RFD 0–200 ms', 'N/s', 0, '', 'Maffiuletti et al. (2016)'],
+    sjNetImp50: ['Net impulse 0–50 ms', 'N·s', 2, '', ''], sjNetImp100: ['Net impulse 0–100 ms', 'N·s', 2, '', ''], sjNetImp200: ['Net impulse 0–200 ms', 'N·s', 2, '', ''],
+    peakLandingForce: ['Peak landing force', 'N', 0, 'Peak force in the landing phase.', H],
+    relPeakLandingForce: ['Relative peak landing force', '×SW', 2, 'Peak landing force / system weight.', H],
+    leftPeakLandingForce: ['Left force at peak landing force', 'N', 0, '', H], rightPeakLandingForce: ['Right force at peak landing force', 'N', 0, '', H],
+    asymPeakLandingForce: ['L/R peak landing force', '%', 1, '', V],
+    landingVelocity: ['Landing velocity', 'm/s', 2, 'COM velocity at touchdown.', H],
+    landingHeight: ['Landing height', 'cm', 1, 'v_touchdown² / 2g: the height the COM falls from.', H],
+    landingPhase: ['Landing phase', 'ms', 0, 'Touchdown to zero velocity.', H],
+    avgLandingForce: ['Avg landing force', 'N', 0, '', H],
+    landingPerformanceIndex: ['Landing performance index', 'm/s', 2, 'Landing height / landing phase.', H],
+    landingDisplacement: ['Landing displacement', 'cm', 1, 'COM displacement touchdown → lowest point.', ''],
+    landingStiffness: ['Landing stiffness', 'N/m', 0, 'Peak landing force / landing displacement.', 'McMahon et al. (2012)'],
+    leftAvgLandingForce: ['Left avg landing force', 'N', 0, '', H], rightAvgLandingForce: ['Right avg landing force', 'N', 0, '', H],
+    asymAvgLandingForce: ['L/R avg landing force', '%', 1, '', V], asymLandingImpulse: ['L/R landing impulse', '%', 1, '', V],
+    timeToStabilisation: ['Time to stabilisation', 'ms', 0, 'Touchdown to the start of ≥1 s with force within ±5% of system weight.', H],
+    contactVelocity: ['Contact velocity', 'm/s', 2, 'COM velocity at touchdown (forward or reverse integration).', H],
+    contactVelocityReverse: ['Contact velocity (reverse check)', 'm/s', 2, 'Same, from reverse integration of the final still second. Should agree with the forward value.', 'Baca (1999)'],
+    integrationAgreement: ['Integration agreement', 'm/s', 3, '|forward − reverse| contact velocity. < 0.05 m/s = good data quality.', ''],
+    endWeightDiff: ['End − start weight', 'N', 0, 'Difference between final and initial standing force.', ''],
+    dropHeight: ['Drop height (true)', 'cm', 1, 'Contact velocity² / 2g.', H],
+    boxHeight: ['Box height (entered)', 'cm', 1, '', ''],
+    contactTime: ['Contact time', 'ms', 0, 'Touchdown to take-off.', 'Flanagan & Comyns (2008)'],
+    RSI: ['RSI', '', 2, 'Jump height (flight time) / contact time.', 'Flanagan & Comyns (2008)'],
+    RSI_TOV: ['RSI (TOV)', '', 2, 'Jump height (TOV) / contact time.', H],
+    impactPeak: ['Impact peak', 'N', 0, 'First force peak after touchdown.', H],
+    timeToImpactPeak: ['Time to impact peak', 'ms', 0, '', H],
+    timeToPeakBrakingForce: ['Time to peak braking force', 'ms', 0, '', H],
+    springLikeCorrelation: ['Spring-like correlation', '', 2, 'Pearson r between force and COM displacement during contact (1 = spring-like).', H],
+    dropInitiationTime: ['Drop initiation time', 'ms', 0, 'Onset of the drop to feet leaving the plate. How quickly the athlete gets out of the way of the load.', ''],
+    minDropForce: ['Min force in drop', 'N', 0, '', ''],
+    timeTo90Stop: ['Time to 90% stop', 'ms', 0, 'Touchdown until 90% of peak downward velocity has been removed. Less sensitive to integration drift than the v = 0 point.', ''],
+    peakDownwardVelocity: ['Peak downward velocity', 'm/s', 2, 'Most negative COM velocity (eccentric entry speed).', ''],
+    impactPhase: ['Impact phase (time to stop)', 'ms', 0, 'Touchdown to zero COM velocity. Hawkin "landing phase". The core reflexive eccentric metric: how fast you brake.', H],
+    peakForce: ['Peak force', 'N', 0, '', H], relPeakForce: ['Peak relative force', 'N/kg', 1, 'Peak force / body mass.', H],
+    peakForceBW: ['Peak force', '×SW', 2, 'Peak force / system weight.', ''],
+    timeToPeakForce: ['Time to peak force', 'ms', 0, '', H],
+    avgImpactForce: ['Avg impact force', 'N', 0, '', H], relAvgImpactForce: ['Avg relative impact force', 'N/kg', 1, '', H],
+    impactImpulse: ['Impact impulse', 'N·s', 1, '', ''], impactNetImpulse: ['Impact net impulse', 'N·s', 1, '∫(F − SW) dt, touchdown → lowest point. Equals m·|v_contact|.', ''],
+    relImpactNetImpulse: ['Relative impact net impulse', 'N·s/kg', 2, '', ''],
+    impactRFD: ['Impact RFD', 'N/s', 0, '(Peak force − force at touchdown) / time to peak force.', H],
+    avgImpactVelocity: ['Avg impact velocity', 'm/s', 2, '', H],
+    peakImpactPower: ['Peak impact power', 'W', 0, '|peak F·v| (energy absorption).', H], avgImpactPower: ['Avg impact power', 'W', 0, '', H],
+    relPeakImpactPower: ['Peak relative impact power', 'W/kg', 1, '', H], relAvgImpactPower: ['Avg relative impact power', 'W/kg', 1, '', H],
+    eccentricWork: ['Eccentric work', 'J', 0, '|∫F·v dt| from touchdown to the lowest point.', ''], relEccentricWork: ['Relative eccentric work', 'J/kg', 2, '', ''],
+    stoppingDistance: ['Stopping distance', 'cm', 1, 'COM displacement from touchdown to the lowest point.', ''],
+    stabilityDepth: ['Stability depth', 'cm', 1, 'COM displacement from standing to the lowest point.', H],
+    verticalStiffness: ['Vertical stiffness', 'N/m', 0, 'Peak force / stopping distance.', 'McMahon et al. (2012)'],
+    avgDeceleration: ['Avg deceleration', 'g', 2, '|contact velocity| / impact phase / g.', ''],
+    peakDeceleration: ['Peak deceleration', 'g', 2, '(Peak force − SW) / mass / g.', ''],
+    F50: ['Force at 50 ms', 'N', 0, 'Force 50 ms after touchdown.', ''], F100: ['Force at 100 ms', 'N', 0, '', ''],
+    RFD50: ['RFD 0–50 ms', 'N/s', 0, 'From touchdown.', ''], RFD100: ['RFD 0–100 ms', 'N/s', 0, 'From touchdown.', ''],
+    netImp50: ['Net impulse 0–50 ms', 'N·s', 1, 'From touchdown.', ''], netImp100: ['Net impulse 0–100 ms', 'N·s', 1, '', ''],
+    brakingFrontLoad50: ['Braking done by 50 ms', '%', 0, 'Net impulse 0–50 ms as % of the impulse needed to stop (m·|v_contact|).', ''],
+    brakingFrontLoad100: ['Braking done by 100 ms', '%', 0, 'Same for 0–100 ms. Higher = brakes applied earlier ("optimal braking strategy").', ''],
+    b1Impulse: ['B1 net impulse', 'N·s', 1, 'First half of the impact phase.', ''], b2Impulse: ['B2 net impulse', 'N·s', 1, 'Second half of the impact phase.', ''],
+    b1b2Index: ['B1|B2 index', '', 2, 'First-half / second-half braking net impulse. > 1 = front-loaded braking.', ''],
+    leftPeakForce: ['Left force at peak force', 'N', 0, '', H], rightPeakForce: ['Right force at peak force', 'N', 0, '', H],
+    asymPeakForce: ['L/R peak force', '%', 1, '', V],
+    leftAvgImpactForce: ['Left avg impact force', 'N', 0, '', H], rightAvgImpactForce: ['Right avg impact force', 'N', 0, '', H],
+    asymAvgImpactForce: ['L/R avg impact force', '%', 1, '', V], asymImpactImpulse: ['L/R impact impulse', '%', 1, '', V],
+    leftImpactRFD: ['Left impact RFD', 'N/s', 0, '', H], rightImpactRFD: ['Right impact RFD', 'N/s', 0, '', H], asymImpactRFD: ['L/R impact RFD', '%', 1, '', V],
+    stabilisationPhase: ['Stabilisation phase', 'ms', 0, 'Lowest point to time to stabilisation.', H],
+    steadinessSD: ['Post-catch steadiness', 'N', 1, 'Force SD over the 1 s stable period. Lower = "be the statue".', ''],
+    avgStabilisationForce: ['Avg stabilisation force', 'N', 0, '', H], asymAvgStabilisationForce: ['L/R avg stabilisation force', '%', 1, '', V],
+    impulseCheck: ['Impulse check', 'N·s', 2, 'Impact net impulse − m·|v_contact|. Should be ~0.', ''],
+    netPeakForce: ['Net peak force', 'N', 0, 'Peak force − weighing.', 'Comfort et al. (2019)'],
+    relNetPeakForce: ['Relative net peak force', 'N/kg', 1, '', 'Comfort et al. (2019)'],
+    lengthOfPull: ['Length of pull', 'ms', 0, '', H], peakRFD20: ['Peak RFD (20 ms window)', 'N/s', 0, '', 'Haff et al. (2015)'],
+    numberOfJumps: ['Number of jumps', '', 0, '', H], peakRSI: ['Peak RSI', '', 2, 'Flight-time jump height / contact time.', H], avgRSI: ['Avg RSI', '', 2, '', H],
+    top3RSI: ['Top 3 jumps avg RSI', '', 2, '', H], top5RSI: ['Top 5 jumps avg RSI (10/5 score)', '', 2, '', 'Comyns et al. (2019)'],
+    peakJumpHeight: ['Peak jump height', 'cm', 1, '', H], avgJumpHeight: ['Avg jump height', 'cm', 1, '', H], top5JumpHeight: ['Top 5 jumps avg jump height', 'cm', 1, '', H],
+    avgContactTime: ['Avg contact time', 'ms', 0, '', H], top5ContactTime: ['Top 5 jumps avg contact time', 'ms', 0, '', H], avgFlightTime: ['Avg flight time', 'ms', 0, '', H],
+    totalContactTime: ['Total contact time', 'ms', 0, '', H], totalFlightTime: ['Total flight time', 'ms', 0, '', H],
+    avgForce: ['Avg force', 'N', 0, '', ''], sdForce: ['SD force', 'N', 1, '', ''], leftAvgForce: ['Left avg force', 'N', 0, '', ''], rightAvgForce: ['Right avg force', 'N', 0, '', ''], asymAvgForce: ['L/R avg force', '%', 1, '', V]
+  };
+  // IMTP bands
+  [50, 100, 150, 200, 250].forEach(b => {
+    MD['netF' + b] = ['Net force at ' + b + ' ms', 'N', 0, '', 'Comfort et al. (2019)'];
+    MD['relF' + b] = ['Relative force at ' + b + ' ms', 'N/kg', 1, '', ''];
+    MD['imp' + b] = ['Impulse 0–' + b + ' ms', 'N·s', 1, '', 'Comfort et al. (2019)'];
+    if (!MD['F' + b]) MD['F' + b] = ['Force at ' + b + ' ms', 'N', 0, '', 'Comfort et al. (2019)'];
+    if (!MD['RFD' + b]) MD['RFD' + b] = ['RFD 0–' + b + ' ms', 'N/s', 0, '', 'Comfort et al. (2019)'];
+    if (!MD['netImp' + b]) MD['netImp' + b] = ['Net impulse 0–' + b + ' ms', 'N·s', 1, '', 'Comfort et al. (2019)'];
+  });
+
+  // unit scaling for display (internal SI)
+  const SCALE = { ms: 1000, cm: 100 };
+  const MS_KEYS = new Set(Object.keys(MD).filter(k => MD[k][1] === 'ms'));
+  function display(key, val) {
+    if (val == null || !isFinite(val)) return null;
+    const d = MD[key]; if (!d) return val;
+    const sc = SCALE[d[1]] || 1;
+    return val * sc;
+  }
+
+  /* Key metrics shown as headline cards per test */
+  const HEADLINE = {
+    RES: ['timeTo90Stop', 'impactPhase', 'contactVelocity', 'brakingFrontLoad100', 'peakForceBW', 'timeToStabilisation'],
+    DL: ['timeTo90Stop', 'impactPhase', 'contactVelocity', 'brakingFrontLoad100', 'peakForceBW', 'timeToStabilisation'],
+    CMJ: ['jumpHeight', 'mRSI', 'timeToTakeoff', 'brakingNetImpulse', 'countermovementDepth', 'asymBrakingImpulse'],
+    SJ: ['jumpHeight', 'peakPropulsivePower', 'relPeakPropulsiveForce', 'timeToTakeoff', 'preJumpDip', 'asymPropulsiveImpulse'],
+    DJ: ['RSI', 'contactTime', 'jumpHeight', 'dropHeight', 'peakBrakingForce', 'springLikeCorrelation'],
+    IMTP: ['peakForce', 'netPeakForce', 'relNetPeakForce', 'RFD100', 'RFD200', 'asymPeakForce'],
+    RJ: ['top5RSI', 'peakRSI', 'avgContactTime', 'avgJumpHeight', 'numberOfJumps', 'peakForce'],
+    Other: ['peakForce', 'avgForce', 'sdForce']
+  };
+
+  const TEST_NAMES = { RES: 'Reflexive eccentric drop catch', CMJ: 'Countermovement jump', SJ: 'Squat jump', DJ: 'Drop jump', DL: 'Drop landing', IMTP: 'Isometric (IMTP / ISQ)', RJ: 'Multi rebound (10/5, pogo)', Other: 'Free run / other' };
+
+  const REFERENCES = [
+    'Baca, A. (1999). A comparison of methods for analyzing drop jump performance. Medicine & Science in Sports & Exercise, 31(3), 437–442.',
+    'Chavda, S., Bromley, T., Jarvis, P., et al. (2018). Force-time characteristics of the countermovement jump: Analyzing the curve in Excel. Strength & Conditioning Journal, 40(2), 67–77.',
+    'Comfort, P., Dos\'Santos, T., Beckham, G. K., Stone, M. H., Guppy, S. N., & Haff, G. G. (2019). Standardization and methodological considerations for the isometric midthigh pull. Strength & Conditioning Journal, 41(2), 57–79.',
+    'Comyns, T. M., Flanagan, E. P., Fleming, S., Fitzgerald, E., & Harper, D. J. (2019). Interday reliability and usefulness of a reactive strength index derived from 2 maximal rebound jump tests. IJSPP, 14(9), 1200–1204.',
+    'Dos\'Santos, T., Jones, P. A., Comfort, P., & Thomas, C. (2017). Effect of different onset thresholds on isometric midthigh pull force-time variables. JSCR, 31(12), 3463–3473.',
+    'Ebben, W. P., & Petushek, E. J. (2010). Using the reactive strength index modified to evaluate plyometric performance. JSCR, 24(8), 1983–1987.',
+    'Flanagan, E. P., & Comyns, T. M. (2008). The use of contact time and the reactive strength index to optimize fast stretch-shortening cycle training. Strength & Conditioning Journal, 30(5), 32–38.',
+    'Haff, G. G., Ruben, R. P., Lider, J., Twine, C., & Cormie, P. (2015). A comparison of methods for determining the rate of force development during isometric midthigh clean pulls. JSCR, 29(2), 386–395.',
+    'Hawkin Dynamics (2024–2025). Metric database; New landing metrics; Leading drop jump method and metrics. hawkindynamics.com.',
+    'Lake, J., Mundy, P., Comfort, P., McMahon, J. J., Suchomel, T. J., & Carden, P. (2018). Concurrent validity of a portable force plate using vertical jump force-time characteristics. Journal of Applied Biomechanics, 34(5), 410–413.',
+    'Linthorne, N. P. (2001). Analysis of standing vertical jumps using a force platform. American Journal of Physics, 69(11), 1198–1204.',
+    'Maffiuletti, N. A., Aagaard, P., Blazevich, A. J., Folland, J., Tillin, N., & Duchateau, J. (2016). Rate of force development: physiological and methodological considerations. EJAP, 116(6), 1091–1116.',
+    'McMahon, J. J., Comfort, P., & Pearson, S. (2012). Lower limb stiffness: effect on performance and training considerations. Strength & Conditioning Journal, 34(6), 94–101.',
+    'McMahon, J. J., Suchomel, T. J., Lake, J. P., & Comfort, P. (2018). Understanding the key phases of the countermovement jump force-time curve. Strength & Conditioning Journal, 40(4), 96–106.',
+    'Moir, G. L. (2008). Three different methods of calculating vertical jump height from force platform data in men and women. Measurement in Physical Education and Exercise Science, 12(4), 207–218.',
+    'Owen, N. J., Watkins, J., Kilduff, L. P., Bevan, H. R., & Bennett, M. A. (2014). Development of a criterion method to determine peak mechanical power output in a countermovement jump. JSCR, 28(6), 1552–1558.',
+    'Winter, D. A. (2009). Biomechanics and Motor Control of Human Movement (4th ed.). Wiley.'
+  ];
+
+  const API = { DEFAULTS, parseFile, parseName, classify, analyse, MD, display, HEADLINE, TEST_NAMES, REFERENCES, butterLowpass, asym, MS_KEYS };
+  if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.ForceEngine = API;
+})(typeof window !== 'undefined' ? window : globalThis);
