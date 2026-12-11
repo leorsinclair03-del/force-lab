@@ -62,7 +62,7 @@ A drop catch is a *deceleration eccentric* in Handford, Bright et al.'s eccentri
 
 ### Reflexive eccentric metrics
 
-- **Braking performance index (BPI):** system mass × |peak downward velocity| / (body mass × time to 90% stop), in N/kg. This is the mean net braking force per kg of athlete. It is the braking analogue of Hawkin's LPI, but it credits extra load and uses the robust 90% stop.
+- **Mean relative net braking force:** the net braking impulse from touchdown to the 90% stop ÷ (body mass × time to 90% stop), in N/kg. It is your average net braking force per kg of body mass. It credits extra load and faster entry, and is derived from impulse–momentum (not a published metric).
 - **Brake timing (Stu McMillan: a rapid, instinctive response to eccentric loading):**
   - time to 90% stop
   - braking done by 50 / 100 ms
