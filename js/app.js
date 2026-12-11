@@ -16,7 +16,7 @@
   const SERIES_COL = { F: '#16181d', L: '#4f6bed', R: '#d6409f', v: '#0b7285', s: '#5c940d', P: '#b08800' };
   const BM_TYPES = new Set(['CMJ', 'SJ', 'DJ', 'DL', 'RJ']);
   // direction of "better" for change colouring (1 higher better, -1 lower better)
-  const DIR = { timeTo90Stop: -1, impactPhase: -1, brakingCentroid: -1, brakingCentroidPct: -1, timeToStabilisation: -1, stickOscillations: -1, reboundHeight: -1, steadinessSD: -1,
+  const DIR = { brakingPerformanceIndex: 1, timeTo90Stop: -1, impactPhase: -1, brakingCentroid: -1, brakingCentroidPct: -1, timeToStabilisation: -1, stickOscillations: -1, reboundHeight: -1, steadinessSD: -1,
     brakingFrontLoad50: 1, brakingFrontLoad100: 1, peakActiveBW: 1, peakActiveBrakingForce: 1, activeBrakingRFD: 1, verticalStiffness: 1, stoppingDistance: -1, avgDeceleration: 1,
     jumpHeight: 1, jumpHeightFT: 1, mRSI: 1, RSI: 1, RSI_TOV: 1, relBrakingNetImpulse: 1, brakingImpulseShare: 1, forceCentroidPct: -1, lateSpikeRatio: -1, deltaVmaxVto: -1, eccDecelRFD: 1,
     contactTime: -1, timeToTakeoff: -1, peakPropulsivePower: 1, relPeakPropulsivePower: 1, relPeakPropulsiveForce: 1, peakForce: 1, netPeakForce: 1, relNetPeakForce: 1, RFD100: 1, RFD200: 1,
@@ -516,7 +516,7 @@
     ['Left / right', /^(left|right|asym|brakingLoadShareL|brakingOnsetLag)/],
     ['Release & free fall', /^(dropInitiationTime|minDropForce|flightTime|takeoffVelocity)$/],
     ['Jump outcome', /^(jumpHeight|jumpHeightFT|takeoffVelocity|jumpMomentum|peakVelocity|flightTime|mRSI|RSI|RSI_TOV|contactTime|dropHeight|contactVelocity|timeToTakeoff|preJumpDip|deltaVmaxVto)$/],
-    ['Braking', /^(contactVelocity|landingHeight|peakDownwardVelocity|impactPhase|timeTo90Stop|landingPerformanceIndex|peakForce|relPeakForce|peakForceBW|timeToPeakForce|avgImpactForce|relAvgImpactForce|impactImpulse|impactNetImpulse|relImpactNetImpulse|impactRFD|avgImpactVelocity|peakImpactPower|avgImpactPower|relPeakImpactPower|relAvgImpactPower|eccentricWork|relEccentricWork|stoppingDistance|stabilityDepth|verticalStiffness|avgDeceleration|peakDeceleration|impactPeak|timeToImpactPeak|peakActive|relPeakActive|timeToPeakActive|impactActiveRatio|activeBrakingRFD)/],
+    ['Braking', /^(brakingPerformanceIndex|contactVelocity|landingHeight|peakDownwardVelocity|impactPhase|timeTo90Stop|landingPerformanceIndex|peakForce|relPeakForce|peakForceBW|timeToPeakForce|avgImpactForce|relAvgImpactForce|impactImpulse|impactNetImpulse|relImpactNetImpulse|impactRFD|avgImpactVelocity|peakImpactPower|avgImpactPower|relPeakImpactPower|relAvgImpactPower|eccentricWork|relEccentricWork|stoppingDistance|stabilityDepth|verticalStiffness|avgDeceleration|peakDeceleration|impactPeak|timeToImpactPeak|peakActive|relPeakActive|timeToPeakActive|impactActiveRatio|activeBrakingRFD)/],
     ['Braking signature', /^(F50|F100|RFD50|RFD100|netImp50|netImp100|brakingFrontLoad50|brakingFrontLoad100|b1Impulse|b2Impulse|b1b2Index|share|brakingCentroid)/],
     ['Phases & timing', /^(unweightingPhase|unweightingPct|brakingPhase|brakingPct|propulsivePhase|propulsivePct|unweightingNetImpulse)$/],
     ['Braking (eccentric deceleration)', /^(peakNegVelocity|countermovementDepth|forceAtMinDisp|relForceAtMinDisp|stiffness|avgBraking|peakBraking|relAvgBraking|relPeakBraking|brakingImpulse|brakingNetImpulse|relBrakingNetImpulse|brakingRFD|eccDecelRFD|timeToPeakBrakingForce|springLikeCorrelation|impactPeak|timeToImpactPeak|brakingImpulseShare|forceCentroidPct|lateSpikeRatio|eccConcMeanForceRatio)/],

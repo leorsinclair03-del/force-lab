@@ -802,7 +802,13 @@
     M.impactPhase = (low - td) / fs;                     // Hawkin "Landing phase" / time to stop
     // Robust companion: time to remove 90% of the contact velocity (less sensitive to integration drift near v = 0)
     const i90 = firstIdx(pnvI, low + 1, i => v[i] >= 0.1 * v[pnvI]);
-    if (i90 > 0) { M.timeTo90Stop = (i90 - td) / fs; ctx.events.stop90 = i90; }
+    if (i90 > 0) {
+      M.timeTo90Stop = (i90 - td) / fs; ctx.events.stop90 = i90;
+      // Braking Performance Index: momentum arrested per kg of athlete per second of braking.
+      // = system mass × |peak downward velocity| / (body mass × time to 90% stop)  [N/kg]
+      // Credits catching more load or more speed, and stopping it sooner.
+      M.brakingPerformanceIndex = mass * Math.abs(v[pnvI]) / (bm * M.timeTo90Stop);
+    }
     M.landingPerformanceIndex = M.landingHeight / M.impactPhase;
     M.peakForce = ps.peakF; M.relPeakForce = ps.peakF / bm; M.peakForceBW = ps.peakF / SW;
     M.timeToPeakForce = (ps.peakFIdx - td) / fs; ctx.events.peakForce = ps.peakFIdx;
@@ -1117,6 +1123,7 @@
     brakingImpulseShare: ['Braking share of net impulse', '%', 0, 'Braking net impulse / (braking + propulsive net impulse). Higher = more of the work done in braking ("optimal braking strategy").', 'after Jordan lab'],
     forceCentroidPct: ['Force centroid (braking → take-off)', '%', 0, 'Where the positive net force sits between peak negative velocity (0%) and take-off (100%). Lower = force arrives early (optimal braking); higher = late spike (braking deficient).', 'after Jordan lab'],
     lateSpikeRatio: ['Late spike ratio', '', 2, 'Peak force in the final 25% of time to take-off / mean braking force. High values = the "braking deficient" late spike.', 'after Jordan lab'],
+    brakingPerformanceIndex: ['Braking performance index (BPI)', 'N/kg', 2, 'System mass × |peak downward velocity| / (body mass × time to 90% stop). Mean net braking force per kg of athlete while stopping: rises when you catch more load, enter faster or stop sooner. Derived metric (the braking analogue of Hawkin\'s LPI).', 'derived'],
     timeTo90Stop: ['Time to 90% stop', 'ms', 0, 'Touchdown until 90% of peak downward velocity has been removed. Less sensitive to integration drift than the v = 0 point.', ''],
     peakDownwardVelocity: ['Peak downward velocity', 'm/s', 2, 'Most negative COM velocity (eccentric entry speed).', ''],
     impactPhase: ['Braking phase (to v = 0)', 'ms', 0, 'Touchdown to zero COM velocity. Hawkin "landing phase". The core reflexive eccentric metric: how fast you brake.', H],
@@ -1184,8 +1191,8 @@
 
   /* Key metrics shown as headline cards per test */
   const HEADLINE = {
-    RES: ['timeTo90Stop', 'contactVelocity', 'brakingFrontLoad100', 'brakingCentroid', 'peakActiveBW', 'timeToStabilisation'],
-    DL: ['timeTo90Stop', 'contactVelocity', 'brakingFrontLoad100', 'brakingCentroid', 'peakActiveBW', 'timeToStabilisation'],
+    RES: ['brakingPerformanceIndex', 'timeTo90Stop', 'contactVelocity', 'brakingFrontLoad100', 'brakingCentroid', 'timeToStabilisation'],
+    DL: ['brakingPerformanceIndex', 'timeTo90Stop', 'contactVelocity', 'brakingFrontLoad100', 'brakingCentroid', 'timeToStabilisation'],
     CMJ: ['jumpHeight', 'mRSI', 'relBrakingNetImpulse', 'brakingImpulseShare', 'forceCentroidPct', 'deltaVmaxVto'],
     SJ: ['jumpHeight', 'peakPropulsivePower', 'relPeakPropulsiveForce', 'timeToTakeoff', 'preJumpDip', 'asymPropulsiveImpulse'],
     DJ: ['RSI', 'contactTime', 'jumpHeight', 'dropHeight', 'peakBrakingForce', 'springLikeCorrelation'],
