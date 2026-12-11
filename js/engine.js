@@ -808,11 +808,11 @@
     const i90 = firstIdx(pnvI, low + 1, i => v[i] >= 0.1 * v[pnvI]);
     if (i90 > 0) {
       M.timeTo90Stop = (i90 - td) / fs; ctx.events.stop90 = i90;
-      // Mean relative net braking force (touchdown → 90% stop): net braking impulse over that window
+      // Braking performance index (BPI) = mean relative net braking force (touchdown → 90% stop): net braking impulse over that window
       // divided by body mass × its duration [N/kg]. Impulse–momentum: credits catching more load or
       // more speed, and stopping it sooner. Derived metric (not published).
       const netTo90 = trapzFn(k => F[k] - SW, td, i90, 1 / fs);
-      M.meanRelNetBrakingForce = netTo90 / (bm * M.timeTo90Stop);
+      M.brakingPerformanceIndex = netTo90 / (bm * M.timeTo90Stop);
       M.netBrakingImpulse90 = netTo90;
     }
     M.landingPerformanceIndex = M.landingHeight / M.impactPhase;
@@ -1129,7 +1129,7 @@
     brakingImpulseShare: ['Braking share of net impulse', '%', 0, 'Braking net impulse / (braking + propulsive net impulse). Higher = more of the work done in braking ("optimal braking strategy").', 'after Jordan lab'],
     forceCentroidPct: ['Force centroid (braking → take-off)', '%', 0, 'Where the positive net force sits between peak negative velocity (0%) and take-off (100%). Lower = force arrives early (optimal braking); higher = late spike (braking deficient).', 'after Jordan lab'],
     lateSpikeRatio: ['Late spike ratio', '', 2, 'Peak force in the final 25% of time to take-off / mean braking force. High values = the "braking deficient" late spike.', 'after Jordan lab'],
-    meanRelNetBrakingForce: ['Mean relative net braking force', 'N/kg', 2, 'Net braking impulse from touchdown to the 90% stop ÷ (body mass × time to 90% stop): your average net braking force per kg of body mass. Rises when you catch more load, enter faster or stop sooner. Derived from impulse–momentum; not a published metric.', 'derived'],
+    brakingPerformanceIndex: ['Braking performance index (BPI)', 'N/kg', 2, 'Net braking impulse from touchdown to the 90% stop ÷ (body mass × time to 90% stop): your average net braking force per kg of body mass. Rises when you catch more load, enter faster or stop sooner. Derived from impulse–momentum; not a published metric.', 'derived'],
     netBrakingImpulse90: ['Net braking impulse to 90% stop', 'N·s', 1, '∫(F − system weight) dt from touchdown to the 90% stop.', 'derived'],
     timeTo90Stop: ['Time to 90% stop', 'ms', 0, 'Touchdown until 90% of peak downward velocity has been removed. Less sensitive to integration drift than the v = 0 point.', ''],
     peakDownwardVelocity: ['Peak downward velocity', 'm/s', 2, 'Most negative COM velocity (eccentric entry speed).', ''],
@@ -1198,8 +1198,8 @@
 
   /* Key metrics shown as headline cards per test */
   const HEADLINE = {
-    RES: ['meanRelNetBrakingForce', 'timeTo90Stop', 'contactVelocity', 'brakingFrontLoad100', 'brakingCentroid', 'timeToStabilisation'],
-    DL: ['meanRelNetBrakingForce', 'timeTo90Stop', 'contactVelocity', 'brakingFrontLoad100', 'brakingCentroid', 'timeToStabilisation'],
+    RES: ['brakingPerformanceIndex', 'timeTo90Stop', 'contactVelocity', 'brakingFrontLoad100', 'brakingCentroid', 'timeToStabilisation'],
+    DL: ['brakingPerformanceIndex', 'timeTo90Stop', 'contactVelocity', 'brakingFrontLoad100', 'brakingCentroid', 'timeToStabilisation'],
     CMJ: ['jumpHeight', 'mRSI', 'relBrakingNetImpulse', 'brakingImpulseShare', 'forceCentroidPct', 'deltaVmaxVto'],
     SJ: ['jumpHeight', 'peakPropulsivePower', 'relPeakPropulsiveForce', 'timeToTakeoff', 'preJumpDip', 'asymPropulsiveImpulse'],
     DJ: ['RSI', 'contactTime', 'jumpHeight', 'dropHeight', 'peakBrakingForce', 'springLikeCorrelation'],
