@@ -450,7 +450,7 @@
     if (tts) {
       M.timeToStabilisation = tts.tts; M.steadinessSD = tts.steadySD; ctx.events.stable = tts.idx;
       const s0 = lpEnd > 0 ? lpEnd : td;
-      if (tts.idx > s0 + 2) ctx.phases.push({ name: 'Stabilisation', i0: s0, i1: tts.idx, cls: 'stab' });
+      if (tts.idx > s0 + 2) ctx.phases.push({ name: 'Stabilisation', i0: s0, i1: tts.idx, cls: 'stick' });
     }
     else ctx.warnings.push('Time to stabilisation not reached (needs ' + S.ttsHold + ' s within ±' + (S.ttsBand * 100) + '% of system weight).');
   }
@@ -507,6 +507,21 @@
       const p = phaseStats(ctx, zero, to);
       propulsiveMetrics(ctx, p, zero, to);
       M.impulseRatio = p.netImp / b.netImp;
+      // Jordan et al. (2015, 2018, 2022) / Harper et al. (2020) eccentric-deceleration and concentric metrics
+      const bpk = maxIdx(F, pnv, zero + 1);
+      M.eccDecelRFD = (F[bpk] - F[pnv]) / Math.max(1 / fs, (bpk - pnv) / fs);
+      const i100c = Math.min(to, zero + Math.round(0.1 * fs));
+      M.concImpulse100 = trapzFn(i => F[i] - SW, zero, i100c, 1 / fs); M.relConcImpulse100 = M.concImpulse100 / bodyMassFor(ctx);
+      M.deltaVmaxVto = M.peakVelocity - vto;
+      M.eccConcMeanForceRatio = 100 * b.avgF / p.avgF;
+      // braking strategy (Jordan lab "optimal braking" vs "braking deficient"): how much of the positive
+      // net impulse is produced in braking, where the force sits in time, and whether force arrives as a late spike
+      M.brakingImpulseShare = 100 * b.netImp / (b.netImp + p.netImp);
+      let wsum = 0, tsum = 0;
+      for (let i = pnv; i <= to; i++) { const w = Math.max(0, F[i] - SW); wsum += w; tsum += w * (i - pnv); }
+      if (wsum > 0) M.forceCentroidPct = 100 * (tsum / wsum) / (to - pnv);
+      const late0 = to - Math.round(0.25 * (to - i0));
+      M.lateSpikeRatio = F[maxIdx(F, late0, to)] / b.avgF;
       M.positiveNetImpulse = trapzFn(i => Math.max(0, F[i] - SW), i0, to, 1 / fs);
       M.positiveImpulse = trapzFn(i => F[i] > SW ? F[i] : 0, i0, to, 1 / fs);
     }
@@ -574,6 +589,7 @@
     M.peakVelocity = v[maxIdx(v, i0, to + 1)];
     M.flightTime = td ? (td - to) / fs : null; M.jumpHeightFT = td ? g * Math.pow((td - to) / fs, 2) / 8 : null;
     M.timeToTakeoff = (to - i0) / fs; M.mRSI = M.jumpHeight / M.timeToTakeoff;
+    M.deltaVmaxVto = M.peakVelocity - vto;
     ctx.phases.push({ name: 'Propulsion', i0, i1: to, cls: 'propulsion' });
     const p = phaseStats(ctx, i0, to);
     M.propulsivePhase = (to - i0) / fs;
@@ -718,15 +734,15 @@
         ctx.events.takeoff = to;
         if (td == null) throw new Error('No touchdown found after the drop.');
         M.flightTime = (td - to) / fs;
-        ctx.phases.push({ name: 'Drop initiation', i0, i1: to, cls: 'unweight' });
-        ctx.phases.push({ name: 'Free fall', i0: to, i1: td, cls: 'flight' });
+        ctx.phases.push({ name: 'Release', key: 'release', i0, i1: to, cls: 'release' });
+        ctx.phases.push({ name: 'Free fall', key: 'freefall', i0: to, i1: td, cls: 'flight' });
         M.dropInitiationTime = (to - i0) / fs;
         M.takeoffVelocity = v[to];
       } else {
         // no flight: contact proxy = peak negative velocity (where net force turns positive)
         td = minIdx(v, i0, n - 1);
         ctx.notes.push('Feet did not leave the plate: catch phase starts at peak downward velocity.');
-        ctx.phases.push({ name: 'Drop initiation', i0, i1: td, cls: 'unweight' });
+        ctx.phases.push({ name: 'Release', key: 'release', i0, i1: td, cls: 'release' });
         M.dropInitiationTime = (td - i0) / fs;
       }
       M.minDropForce = F[minIdx(F, i0, td)];
@@ -774,10 +790,14 @@
     const pnvI = minIdx(v, i0 != null ? i0 : td, Math.min(n, td + Math.round(0.3 * fs)));
     M.peakDownwardVelocity = v[pnvI];
     ctx.events.peakNegVelocity = pnvI;
-    const low = firstIdx(td + 1, n, i => v[i] >= 0);
-    if (low < 0) throw new Error('Velocity never returned to zero after touchdown: check the weighing period.');
+    let low = firstIdx(td + 1, n, i => v[i] >= 0);
+    if (low < 0) {
+      // velocity approached zero from below without crossing (slow creep or tiny weight error): accept |v| < 0.02 m/s
+      low = firstIdx(pnvI + 1, n, i => v[i] >= -0.02);
+      if (low < 0) throw new Error('Velocity never returned to zero after touchdown: check the weighing period.');
+      ctx.notes.push('Velocity crept towards zero without crossing it; the lowest point was taken where downward velocity fell below 0.02 m/s.');
+    }
     ctx.events.lowestPoint = low;
-    ctx.phases.push({ name: 'Impact / braking', i0: td, i1: low, cls: 'braking' });
     const ps = phaseStats(ctx, td, low);
     M.impactPhase = (low - td) / fs;                     // Hawkin "Landing phase" / time to stop
     // Robust companion: time to remove 90% of the contact velocity (less sensitive to integration drift near v = 0)
@@ -831,14 +851,68 @@
       M.stabilisationPhase = Math.max(0, (tts.idx - low) / fs);
       ctx.events.stable = tts.idx;
       if (tts.idx > low + 2) {
-        ctx.phases.push({ name: 'Stabilisation', i0: low, i1: tts.idx, cls: 'stab' });
         const st = phaseStats(ctx, low, tts.idx);
         M.avgStabilisationForce = st.avgF;
         if (ctx.L) M.asymAvgStabilisationForce = asym(st.avgL, st.avgR);
       } else ctx.notes.push('Force was back within ±' + (S.ttsBand * 100) + '% of system weight before velocity reached zero (COM still creeping down slowly).');
     } else ctx.warnings.push('Did not stabilise (needs ' + S.ttsHold + ' s within ±' + (S.ttsBand * 100) + '% of system weight).');
+    // display phases: braking ends at the 90% stop (robust to integration creep near v = 0), then stick, then hold
+    const brakeEnd = ctx.events.stop90 != null ? ctx.events.stop90 : low;
+    ctx.phases.push({ name: 'Braking', key: 'braking', i0: td, i1: brakeEnd, cls: 'braking' });
+    if (tts && tts.idx > brakeEnd + 2) ctx.phases.push({ name: 'Stick', key: 'stick', i0: brakeEnd, i1: tts.idx, cls: 'stick' });
+    if (tts) ctx.phases.push({ name: 'Hold', key: 'hold', i0: Math.max(tts.idx, brakeEnd), i1: Math.min(n - 1, Math.max(tts.idx, brakeEnd) + Math.round(S.ttsHold * fs)), cls: 'hold' });
     // consistency check: braking net impulse should equal m·|v_td|
     M.impulseCheck = ps.netImp - mass * Math.abs(vtd);
+
+    /* ---- Braking signature (reflexive eccentric) ----
+       Net braking impulse split into time windows after touchdown. The windows follow typical
+       stretch-reflex latencies plus electromechanical delay (short/medium latency ~30-80 ms; voluntary
+       > ~100-120 ms; Komi 2000; Taube et al. 2012). They are time windows, not proof of neural origin (needs EMG). */
+    const dt = 1 / fs;
+    const netI = (a, b) => b > a ? trapzFn(k => F[k] - SW, a, b, dt) : 0;
+    const i50 = Math.min(low, td + Math.round(0.05 * fs)), i100 = Math.min(low, td + Math.round(0.1 * fs));
+    const tot = ps.netImp;
+    M.shareImpact = 100 * netI(td, i50) / tot;
+    M.shareReflex = 100 * netI(i50, i100) / tot;
+    M.shareVoluntary = 100 * netI(i100, low) / tot;
+    ctx.windows = [
+      { key: 'impact', name: 'Impact 0–50 ms', i0: td, i1: i50 },
+      { key: 'reflex', name: 'Reflex window 50–100 ms', i0: i50, i1: i100 },
+      { key: 'voluntary', name: 'Voluntary > 100 ms', i0: i100, i1: low }
+    ].filter(w => w.i1 > w.i0);
+    // braking centroid: where in time the braking force sits (lower = brakes on earlier)
+    let wsum = 0, tsum = 0;
+    for (let i = td; i <= low; i++) { const w = Math.max(0, F[i] - SW); wsum += w; tsum += w * (i - td) / fs; }
+    if (wsum > 0) { M.brakingCentroid = tsum / wsum; M.brakingCentroidPct = 100 * M.brakingCentroid / M.impactPhase; }
+    // active braking peak: highest force after the 50 ms impact window (separates the passive impact spike from muscular braking)
+    if (low > i50 + 2) {
+      const ai = maxIdx(F, i50, low + 1);
+      M.peakActiveBrakingForce = F[ai]; M.peakActiveBW = F[ai] / SW; M.relPeakActiveBrakingForce = F[ai] / bm;
+      M.timeToPeakActiveBraking = (ai - td) / fs; M.timeToPeakActivePct = 100 * (ai - td) / (low - td);
+      ctx.events.activePeak = ai;
+      if (M.impactPeak) M.impactActiveRatio = M.impactPeak / F[ai];
+      const fmin = F[minIdx(F, td + 1, ai + 1)];
+      M.activeBrakingRFD = ai > td ? (F[ai] - fmin) / Math.max(1 / fs, (ai - minIdx(F, td + 1, ai + 1)) / fs) : null;
+    }
+    // stick quality ("be the statue"): rebound after the lowest point and force oscillations before stable
+    const reb = Math.min(n - 1, low + Math.round(0.5 * fs));
+    let smax = -Infinity, vmax = -Infinity;
+    for (let i = low; i <= reb; i++) { if (s[i] > smax) smax = s[i]; if (v[i] > vmax) vmax = v[i]; }
+    M.reboundHeight = Math.max(0, smax - s[low]); M.reboundVelocity = Math.max(0, vmax);
+    const stickEnd = tts ? tts.idx : Math.min(n - 1, low + Math.round(S.ttsHold * fs));
+    let state = 0, crossings = 0; const band = 0.025 * SW;
+    for (let i = low; i <= stickEnd; i++) {
+      const d = F[i] - SW; const st = d > band ? 1 : d < -band ? -1 : state;
+      if (state !== 0 && st !== state) crossings++; state = st;
+    }
+    M.stickOscillations = crossings;
+    // left/right braking share and timing (split-stance: front/rear)
+    if (ctx.L) {
+      M.brakingLoadShareL = 100 * ps.impL / (ps.impL + ps.impR);
+      const pl = maxIdx(ctx.L, td, low + 1), pr = maxIdx(ctx.R, td, low + 1);
+      const tL = firstIdx(td, pl + 1, i => ctx.L[i] >= 0.5 * ctx.L[pl]), tR = firstIdx(td, pr + 1, i => ctx.R[i] >= 0.5 * ctx.R[pr]);
+      if (tL >= 0 && tR >= 0) M.brakingOnsetLag = (tL - tR) / fs;
+    }
   }
 
   /* ---------------- IMTP / isometric ---------------- */
@@ -957,7 +1031,7 @@
     relPeakBrakingForce: ['Peak relative braking force', 'N/kg', 1, '', H],
     brakingImpulse: ['Braking impulse', 'N·s', 1, '∫F dt over the braking phase.', H],
     brakingNetImpulse: ['Braking net impulse', 'N·s', 1, '∫(F − SW) dt over the braking phase.', H],
-    relBrakingNetImpulse: ['Relative braking net impulse', 'N·s/kg', 2, '', H],
+    relBrakingNetImpulse: ['Net eccentric deceleration impulse', 'N·s/kg', 2, 'Braking net impulse / body mass (Jordan "Ecc").', 'Jordan et al. (2018); ' + H],
     brakingRFD: ['Braking RFD', 'N/s', 0, '(F at end − F at start of braking) / braking duration.', H],
     avgBrakingVelocity: ['Avg braking velocity', 'm/s', 2, 'Mean COM velocity in the braking phase.', H],
     avgBrakingPower: ['Avg braking power', 'W', 0, '|mean(F·v)| in the braking phase.', H],
@@ -1016,17 +1090,42 @@
     timeToImpactPeak: ['Time to impact peak', 'ms', 0, '', H],
     timeToPeakBrakingForce: ['Time to peak braking force', 'ms', 0, '', H],
     springLikeCorrelation: ['Spring-like correlation', '', 2, 'Pearson r between force and COM displacement during contact (1 = spring-like).', H],
-    dropInitiationTime: ['Drop initiation time', 'ms', 0, 'Onset of the drop to feet leaving the plate. How quickly the athlete gets out of the way of the load.', ''],
-    minDropForce: ['Min force in drop', 'N', 0, '', ''],
+    dropInitiationTime: ['Release time', 'ms', 0, 'Onset of the drop to feet leaving the plate. How quickly the athlete gets out of the way of the load.', ''],
+    minDropForce: ['Min force in release', 'N', 0, '', ''],
+    shareImpact: ['Impact window share (0–50 ms)', '%', 0, 'Share of the braking net impulse produced 0–50 ms after touchdown: the passive impact, set by pre-activation and landing posture.', 'Komi (2000)'],
+    shareReflex: ['Reflex window share (50–100 ms)', '%', 0, 'Share produced 50–100 ms after touchdown, the window in which short- and medium-latency stretch reflexes (plus electromechanical delay) show up in force. Time window only: needs EMG to prove neural origin.', 'Taube et al. (2012)'],
+    shareVoluntary: ['Voluntary window share (> 100 ms)', '%', 0, 'Share produced after 100 ms, when voluntary (long-latency) control dominates.', 'Taube et al. (2012)'],
+    brakingCentroid: ['Braking centroid', 'ms', 0, 'Time after touchdown at which the braking force is centred (force-weighted mean time). Earlier = brakes applied sooner.', ''],
+    brakingCentroidPct: ['Braking centroid', '%', 0, 'Braking centroid as a % of the braking phase.', ''],
+    peakActiveBrakingForce: ['Peak active braking force', 'N', 0, 'Highest force after the 0–50 ms impact window: the muscular braking peak, separate from the passive impact spike.', 'Nigg (2010)'],
+    peakActiveBW: ['Peak active braking force', '×SW', 2, 'Peak active braking force / system weight.', ''],
+    relPeakActiveBrakingForce: ['Peak relative active braking force', 'N/kg', 1, '', ''],
+    timeToPeakActiveBraking: ['Time to peak active braking', 'ms', 0, '', ''],
+    timeToPeakActivePct: ['Time to peak active braking', '%', 0, 'As a % of the braking phase.', ''],
+    impactActiveRatio: ['Impact : active ratio', '', 2, 'Impact peak / peak active braking force. Above 1 = spike-dominated (slapping the floor); below 1 = muscular braking dominates.', ''],
+    activeBrakingRFD: ['Active braking RFD', 'N/s', 0, 'Rate of force rise from the post-impact low point to the peak active braking force.', ''],
+    reboundHeight: ['Rebound after catch', 'cm', 1, 'How far the COM bounces back up in the 0.5 s after the lowest point. 0 = a clean "stick".', ''],
+    reboundVelocity: ['Rebound velocity', 'm/s', 2, 'Peak upward COM velocity after the lowest point.', ''],
+    stickOscillations: ['Force oscillations in the stick', '', 0, 'Times force crosses system weight ± 2.5% between the lowest point and stable. Fewer = "be the statue".', ''],
+    brakingLoadShareL: ['Left braking share', '%', 0, 'Left (front) plate share of braking impulse. 50% = even.', ''],
+    brakingOnsetLag: ['Braking onset lag (L − R)', 'ms', 0, 'Difference in time for each side to reach 50% of its own braking peak. + = left later.', ''],
+    eccDecelRFD: ['Eccentric deceleration RFD', 'N/s', 0, '(Peak braking force − force at the start of eccentric deceleration) / time between.', 'Harper et al. (2020); Jordan et al. (2018)'],
+    concImpulse100: ['Concentric impulse 0–100 ms', 'N·s', 1, 'Net impulse in the first 100 ms of the concentric phase (CI-100).', 'Jordan et al. (2015)'],
+    relConcImpulse100: ['Relative concentric impulse 0–100 ms', 'N·s/kg', 2, '', 'Jordan et al. (2015)'],
+    deltaVmaxVto: ['Δ(Vmax − Vtakeoff)', 'm/s', 3, 'Peak COM velocity minus take-off velocity. Velocity lost before leaving the ground.', 'Jordan et al. (2022)'],
+    eccConcMeanForceRatio: ['Ecc:Con mean force ratio', '%', 0, 'Mean braking force / mean propulsive force × 100.', 'Harper et al. (2020)'],
+    brakingImpulseShare: ['Braking share of net impulse', '%', 0, 'Braking net impulse / (braking + propulsive net impulse). Higher = more of the work done in braking ("optimal braking strategy").', 'after Jordan lab'],
+    forceCentroidPct: ['Force centroid (braking → take-off)', '%', 0, 'Where the positive net force sits between peak negative velocity (0%) and take-off (100%). Lower = force arrives early (optimal braking); higher = late spike (braking deficient).', 'after Jordan lab'],
+    lateSpikeRatio: ['Late spike ratio', '', 2, 'Peak force in the final 25% of time to take-off / mean braking force. High values = the "braking deficient" late spike.', 'after Jordan lab'],
     timeTo90Stop: ['Time to 90% stop', 'ms', 0, 'Touchdown until 90% of peak downward velocity has been removed. Less sensitive to integration drift than the v = 0 point.', ''],
     peakDownwardVelocity: ['Peak downward velocity', 'm/s', 2, 'Most negative COM velocity (eccentric entry speed).', ''],
-    impactPhase: ['Impact phase (time to stop)', 'ms', 0, 'Touchdown to zero COM velocity. Hawkin "landing phase". The core reflexive eccentric metric: how fast you brake.', H],
+    impactPhase: ['Braking phase (to v = 0)', 'ms', 0, 'Touchdown to zero COM velocity. Hawkin "landing phase". The core reflexive eccentric metric: how fast you brake.', H],
     peakForce: ['Peak force', 'N', 0, '', H], relPeakForce: ['Peak relative force', 'N/kg', 1, 'Peak force / body mass.', H],
     peakForceBW: ['Peak force', '×SW', 2, 'Peak force / system weight.', ''],
     timeToPeakForce: ['Time to peak force', 'ms', 0, '', H],
     avgImpactForce: ['Avg impact force', 'N', 0, '', H], relAvgImpactForce: ['Avg relative impact force', 'N/kg', 1, '', H],
     impactImpulse: ['Impact impulse', 'N·s', 1, '', ''], impactNetImpulse: ['Impact net impulse', 'N·s', 1, '∫(F − SW) dt, touchdown → lowest point. Equals m·|v_contact|.', ''],
-    relImpactNetImpulse: ['Relative impact net impulse', 'N·s/kg', 2, '', ''],
+    relImpactNetImpulse: ['Net eccentric deceleration impulse', 'N·s/kg', 2, 'Braking net impulse / body mass. Equals contact velocity × system mass / body mass.', 'Jordan et al. (2018)'],
     impactRFD: ['Impact RFD', 'N/s', 0, '(Peak force − force at touchdown) / time to peak force.', H],
     avgImpactVelocity: ['Avg impact velocity', 'm/s', 2, '', H],
     peakImpactPower: ['Peak impact power', 'W', 0, '|peak F·v| (energy absorption).', H], avgImpactPower: ['Avg impact power', 'W', 0, '', H],
@@ -1049,7 +1148,7 @@
     leftAvgImpactForce: ['Left avg impact force', 'N', 0, '', H], rightAvgImpactForce: ['Right avg impact force', 'N', 0, '', H],
     asymAvgImpactForce: ['L/R avg impact force', '%', 1, '', V], asymImpactImpulse: ['L/R impact impulse', '%', 1, '', V],
     leftImpactRFD: ['Left impact RFD', 'N/s', 0, '', H], rightImpactRFD: ['Right impact RFD', 'N/s', 0, '', H], asymImpactRFD: ['L/R impact RFD', '%', 1, '', V],
-    stabilisationPhase: ['Stabilisation phase', 'ms', 0, 'Lowest point to time to stabilisation.', H],
+    stabilisationPhase: ['Stick phase', 'ms', 0, 'Lowest point to stable (Hawkin stabilisation phase).', H],
     steadinessSD: ['Post-catch steadiness', 'N', 1, 'Force SD over the 1 s stable period. Lower = "be the statue".', ''],
     avgStabilisationForce: ['Avg stabilisation force', 'N', 0, '', H], asymAvgStabilisationForce: ['L/R avg stabilisation force', '%', 1, '', V],
     impulseCheck: ['Impulse check', 'N·s', 2, 'Impact net impulse − m·|v_contact|. Should be ~0.', ''],
@@ -1085,9 +1184,9 @@
 
   /* Key metrics shown as headline cards per test */
   const HEADLINE = {
-    RES: ['timeTo90Stop', 'impactPhase', 'contactVelocity', 'brakingFrontLoad100', 'peakForceBW', 'timeToStabilisation'],
-    DL: ['timeTo90Stop', 'impactPhase', 'contactVelocity', 'brakingFrontLoad100', 'peakForceBW', 'timeToStabilisation'],
-    CMJ: ['jumpHeight', 'mRSI', 'timeToTakeoff', 'brakingNetImpulse', 'countermovementDepth', 'asymBrakingImpulse'],
+    RES: ['timeTo90Stop', 'contactVelocity', 'brakingFrontLoad100', 'brakingCentroid', 'peakActiveBW', 'timeToStabilisation'],
+    DL: ['timeTo90Stop', 'contactVelocity', 'brakingFrontLoad100', 'brakingCentroid', 'peakActiveBW', 'timeToStabilisation'],
+    CMJ: ['jumpHeight', 'mRSI', 'relBrakingNetImpulse', 'brakingImpulseShare', 'forceCentroidPct', 'deltaVmaxVto'],
     SJ: ['jumpHeight', 'peakPropulsivePower', 'relPeakPropulsiveForce', 'timeToTakeoff', 'preJumpDip', 'asymPropulsiveImpulse'],
     DJ: ['RSI', 'contactTime', 'jumpHeight', 'dropHeight', 'peakBrakingForce', 'springLikeCorrelation'],
     IMTP: ['peakForce', 'netPeakForce', 'relNetPeakForce', 'RFD100', 'RFD200', 'asymPeakForce'],
@@ -1107,6 +1206,12 @@
     'Flanagan, E. P., & Comyns, T. M. (2008). The use of contact time and the reactive strength index to optimize fast stretch-shortening cycle training. Strength & Conditioning Journal, 30(5), 32–38.',
     'Haff, G. G., Ruben, R. P., Lider, J., Twine, C., & Cormie, P. (2015). A comparison of methods for determining the rate of force development during isometric midthigh clean pulls. JSCR, 29(2), 386–395.',
     'Hawkin Dynamics (2024–2025). Metric database; New landing metrics; Leading drop jump method and metrics. hawkindynamics.com.',
+    'Harper, D. J., Cohen, D. D., Carling, C., & Kiely, J. (2020). Can countermovement jump neuromuscular performance qualities differentiate maximal horizontal deceleration ability in team sport athletes? Sports, 8(6), 76.',
+    'Jordan, M. J., Aagaard, P., & Herzog, W. (2015). Lower limb asymmetry in mechanical muscle function: a comparison between ski racers with and without ACL reconstruction. Scandinavian Journal of Medicine & Science in Sports, 25(3), e301–e309.',
+    'Jordan, M. J., Aagaard, P., & Herzog, W. (2018). A comparison of lower limb stiffness and mechanical muscle function in ACL-reconstructed, elite, and adolescent alpine ski racers/ski cross athletes. Journal of Sport and Health Science, 7(4), 416–424.',
+    'Jordan, M. J., Morris, N., Nimphius, S., Aagaard, P., & Herzog, W. (2022). Attenuated lower limb stretch-shorten-cycle capacity in ACL injured vs. non-injured female alpine ski racers: not just a matter of between-limb asymmetry. Frontiers in Sports and Active Living, 4, 853701.',
+    'Komi, P. V. (2000). Stretch-shortening cycle: a powerful model to study normal and fatigued muscle. Journal of Biomechanics, 33(10), 1197–1206.',
+    'Handford, M. J., Bright, T. E., Mundy, P., Lake, J., Theis, N., & Hughes, J. D. A conceptual framework of different eccentric training methods (preprint, University of Chichester repository): dissipating vs deceleration vs rebound eccentrics.',
     'Lake, J., Mundy, P., Comfort, P., McMahon, J. J., Suchomel, T. J., & Carden, P. (2018). Concurrent validity of a portable force plate using vertical jump force-time characteristics. Journal of Applied Biomechanics, 34(5), 410–413.',
     'Linthorne, N. P. (2001). Analysis of standing vertical jumps using a force platform. American Journal of Physics, 69(11), 1198–1204.',
     'Maffiuletti, N. A., Aagaard, P., Blazevich, A. J., Folland, J., Tillin, N., & Duchateau, J. (2016). Rate of force development: physiological and methodological considerations. EJAP, 116(6), 1091–1116.',
@@ -1114,6 +1219,8 @@
     'McMahon, J. J., Suchomel, T. J., Lake, J. P., & Comfort, P. (2018). Understanding the key phases of the countermovement jump force-time curve. Strength & Conditioning Journal, 40(4), 96–106.',
     'Moir, G. L. (2008). Three different methods of calculating vertical jump height from force platform data in men and women. Measurement in Physical Education and Exercise Science, 12(4), 207–218.',
     'Owen, N. J., Watkins, J., Kilduff, L. P., Bevan, H. R., & Bennett, M. A. (2014). Development of a criterion method to determine peak mechanical power output in a countermovement jump. JSCR, 28(6), 1552–1558.',
+    'Nigg, B. M. (2010). Biomechanics of Sport Shoes. Calgary: Topline Printing (impact vs active force peaks).',
+    'Taube, W., Leukel, C., & Gollhofer, A. (2012). How neurons make us jump: the neural control of stretch-shortening cycle movements. Exercise and Sport Sciences Reviews, 40(2), 106–115.',
     'Winter, D. A. (2009). Biomechanics and Motor Control of Human Movement (4th ed.). Wiley.'
   ];
 

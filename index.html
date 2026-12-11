@@ -4,29 +4,29 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Force Lab · Reflexive Eccentrics & Jump Analysis</title>
-<meta name="claude:search" content="A browser force plate analysis lab. Drop in raw Kistler BioWare or CSV force files and it automatically finds phases and calculates Hawkin and VALD style metrics for reflexive eccentric drop catches, countermovement jumps, squat jumps, drop jumps, drop landings, isometric mid-thigh pulls and rebound jumps. Shows force-time curves with shaded phases, comparison overlays, a load-response plot and CSV export. Similar to Hawkin Dynamics or VALD ForceDecks analysis software.">
+<meta name="claude:search" content="A browser force plate analysis lab built around reflexive eccentric drop catches. Drop in raw Kistler BioWare or CSV force files and it finds the release, free fall, braking, stick and hold phases and calculates Hawkin, VALD and Matt Jordan style metrics, braking signatures and load-response plots, as well as CMJ, squat jump, drop jump, drop landing, IMTP and rebound analysis. Clean black, white and safety-yellow lab design with shaded force-time curves.">
 <meta name="description" content="Browser-based force plate analysis for reflexive eccentric drop catches, CMJ, SJ, drop jumps, drop landings, IMTP and rebound jumps. Data never leaves your computer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="vendor/uPlot.min.css">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <header class="top">
-  <div class="brand">
-    <div class="logo" aria-hidden="true"><svg viewBox="0 0 32 32" width="28" height="28"><path d="M2 24h6l3-14 4 18 3-10 2 6h10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-    <div>
-      <h1>Force Lab</h1>
-      <p>Reflexive eccentrics &amp; jump analysis</p>
-    </div>
-  </div>
+  <a class="brand" href="#" aria-label="Force Lab home">
+    <span class="logo" aria-hidden="true"><svg viewBox="0 0 32 32" width="22" height="22"><path d="M2 22h6l3-13 4 17 3-10 2 6h10" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    <span><b>Force Lab</b><small>Reflexive eccentrics &amp; jump analysis</small></span>
+  </a>
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="trial" class="active">Trial</button>
     <button role="tab" data-tab="compare">Compare</button>
-    <button role="tab" data-tab="table">Results table</button>
+    <button role="tab" data-tab="table">Results</button>
     <button role="tab" data-tab="methods">Methods</button>
   </nav>
   <div class="top-actions">
-    <span class="privacy" title="Files are read by your browser only. Nothing is uploaded.">🔒 Data stays on this computer</span>
-    <button id="btnSettings" class="ghost">⚙ Settings</button>
+    <span class="privacy" title="Files are read by your browser only. Nothing is uploaded.">Data stays on this computer</span>
+    <button id="btnSettings" class="ghost-dark">Settings</button>
   </div>
 </header>
 
@@ -34,87 +34,118 @@
   <aside class="side">
     <label class="drop" id="drop">
       <input type="file" id="fileInput" multiple accept=".txt,.csv,.tsv,.dat">
-      <strong>Drop force files here</strong>
-      <span>or click to choose · Kistler BioWare .txt, Hawkin / VALD / any CSV</span>
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 16V4m0 0-5 5m5-5 5 5M4 20h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <strong>Drop force files</strong>
+      <span>BioWare .txt · Hawkin / VALD / any CSV</span>
     </label>
     <div id="athletes"></div>
     <div id="trialList" class="trial-list"></div>
     <div class="side-foot">
-      <button id="btnClear" class="ghost small">Clear all</button>
-      <span class="muted small">Name files <code>Athlete_TEST_Condition_Trial</code>, e.g. <code>Leo_RES_80_DROP_1</code></span>
+      <button id="btnClear" class="link">Clear all trials</button>
+      <p>Name files <code>Athlete_TEST_Condition_Trial</code><br>e.g. <code>Leo_RES_80_DROP_1</code></p>
     </div>
   </aside>
 
   <main>
     <section id="tab-trial" class="tab-panel active">
       <div id="empty" class="empty">
-        <h2>Drop in raw force plate files to start</h2>
-        <p>Each file is analysed automatically. The test type is read from the file name (<code>RES</code>, <code>CMJ</code>, <code>SJ</code>, <code>DJ</code>, <code>DL</code>, <code>IMTP</code>, <code>RJ</code>), or detected from the force trace.</p>
+        <p class="kicker">Force Lab</p>
+        <h1>Drop raw force files in.<br>Get the catch, phase by phase.</h1>
+        <p class="lede">Every trial is analysed in your browser, using the published methods behind Hawkin Dynamics and VALD. The test type comes from the file name, or is detected from the trace.</p>
+        <div class="phase-demo" aria-hidden="true">
+          <span class="ph release">Release</span><span class="ph freefall">Free fall</span><span class="ph braking">Braking</span><span class="ph stick">Stick</span><span class="ph hold">Hold</span>
+        </div>
         <div class="test-grid">
-          <div><b>RES</b> Reflexive eccentric drop catch (loaded or bodyweight)</div>
-          <div><b>CMJ</b> Countermovement jump</div>
-          <div><b>SJ</b> Squat jump</div>
-          <div><b>DJ</b> Drop jump (reverse integration)</div>
-          <div><b>DL</b> Drop landing</div>
-          <div><b>IMTP</b> Isometric mid-thigh pull / squat</div>
-          <div><b>RJ</b> 10/5 rebound, pogos</div>
+          <div><b>RES</b>Reflexive eccentric drop catch, bodyweight or loaded</div>
+          <div><b>CMJ</b>Countermovement jump with Jordan braking strategy</div>
+          <div><b>SJ</b>Squat jump with countermovement check</div>
+          <div><b>DJ</b>Drop jump, reverse integration</div>
+          <div><b>DL</b>Drop landing from a box</div>
+          <div><b>IMTP</b>Isometric mid-thigh pull / squat</div>
+          <div><b>RJ</b>10/5 rebound jumps, pogos</div>
+          <div><b>Other</b>Any force trace: peaks, means, L/R</div>
         </div>
       </div>
+
       <div id="trialView" hidden>
         <div class="trial-head">
           <div>
             <h2 id="trialTitle"></h2>
-            <p id="trialSub" class="muted"></p>
+            <div id="trialChips" class="chips"></div>
           </div>
-          <div class="trial-controls">
-            <label>Y axis <select id="yUnit"><option value="N">Newtons</option><option value="BW">× system weight</option><option value="NKG">N/kg body mass</option></select></label>
-            <div class="toggles" id="seriesToggles"></div>
+          <div class="nav-trial">
+            <button id="btnPrev" class="icon" title="Previous trial (←)">‹</button>
+            <button id="btnNext" class="icon" title="Next trial (→)">›</button>
           </div>
         </div>
         <div id="alerts"></div>
-        <div id="cards" class="cards"></div>
-        <div class="chart-wrap">
+        <div id="ribbon" class="ribbon"></div>
+        <div id="hero" class="hero"></div>
+
+        <section class="panel chart-panel">
+          <div class="panel-head">
+            <h3>Force–time</h3>
+            <div class="panel-tools">
+              <select id="yUnit" aria-label="Force units"><option value="N">Newtons</option><option value="BW">× system weight</option><option value="NKG">N/kg body mass</option></select>
+              <div class="toggles" id="seriesToggles"></div>
+            </div>
+          </div>
           <div id="chart"></div>
-          <div class="chart-foot">
-            <span class="muted small">Drag to zoom · double-click to reset · shaded bands are phases</span>
-            <span class="chart-actions">
-              <button id="btnSetOnset" class="ghost small" title="Click this, then click the chart to place movement onset by hand">Set onset by hand</button>
-              <button id="btnResetOnset" class="ghost small" hidden>Reset to automatic</button>
-              <button id="btnPng" class="ghost small">Save PNG</button>
-              <button id="btnSeries" class="ghost small">Time series CSV</button>
+          <div class="panel-foot">
+            <span class="hint">Drag to zoom · double-click to reset · ← → to change trial</span>
+            <span class="actions">
+              <button id="btnSetOnset" class="small" title="Click this, then click the chart where the movement starts">Set onset by hand</button>
+              <button id="btnResetOnset" class="small" hidden>Reset onset</button>
+              <button id="btnPng" class="small">PNG</button>
+              <button id="btnSeries" class="small">Time series CSV</button>
             </span>
           </div>
-        </div>
-        <div id="braking" class="braking"></div>
+        </section>
+
+        <div id="insights" class="insights"></div>
         <div id="jumpsTable"></div>
+        <h3 class="section-title">All metrics</h3>
         <div id="metricGroups" class="metric-groups"></div>
       </div>
     </section>
 
     <section id="tab-compare" class="tab-panel">
-      <div class="compare-controls">
+      <div class="page-head"><h2>Compare</h2><p class="lede-sm">Curves aligned at an event, condition summaries, and how the catch changes with load.</p></div>
+      <div class="controls">
         <label>Test <select id="cmpType"></select></label>
         <label>Align at <select id="cmpAlign"></select></label>
-        <label>Y axis <select id="cmpUnit"><option value="BW">× system weight</option><option value="NKG">N/kg body mass</option><option value="N">Newtons</option></select></label>
+        <label>Units <select id="cmpUnit"><option value="BW">× system weight</option><option value="NKG">N/kg body mass</option><option value="N">Newtons</option></select></label>
         <label>Colour by <select id="cmpColour"><option value="condition">Condition</option><option value="trial">Trial</option><option value="athlete">Athlete</option></select></label>
-        <label>Mean curves <input type="checkbox" id="cmpMean"></label>
+        <label class="check"><input type="checkbox" id="cmpMean" checked> Condition means</label>
       </div>
-      <div id="cmpChart" class="chart-wrap"></div>
-      <h3>Condition summary <span class="muted small">mean ± SD (CV%) per athlete and condition</span></h3>
+      <section class="panel"><div id="cmpChart"></div></section>
+      <div class="two-col">
+        <section class="panel">
+          <div class="panel-head"><h3>Load–response</h3><select id="cmpMetric" aria-label="Metric"></select></div>
+          <div id="cmpLoad" class="svgbox"></div>
+        </section>
+        <section class="panel" id="catchMapPanel">
+          <div class="panel-head"><h3>Catch map</h3><span class="hint">Stopping distance vs time to 90% stop</span></div>
+          <div id="catchMap" class="svgbox"></div>
+        </section>
+      </div>
+      <section class="panel" id="sigPanel">
+        <div class="panel-head"><h3>Braking signature by condition</h3><span class="hint">Share of braking net impulse in each window after touchdown</span></div>
+        <div id="sigBars"></div>
+      </section>
+      <h3 class="section-title">Condition summary <span class="hint">mean ± SD (CV%)</span></h3>
       <div id="cmpSummary"></div>
-      <h3>Load–response <span class="muted small">metric against external load (needs athlete body mass)</span></h3>
-      <div class="compare-controls"><label>Metric <select id="cmpMetric"></select></label></div>
-      <div id="cmpLoad" class="chart-wrap"></div>
     </section>
 
     <section id="tab-table" class="tab-panel">
-      <div class="compare-controls">
+      <div class="page-head"><h2>Results</h2><p class="lede-sm">One row per trial. Exports include every metric.</p></div>
+      <div class="controls">
         <label>Test <select id="tblType"></select></label>
-        <label><input type="checkbox" id="tblAll"> Show every metric</label>
+        <label class="check"><input type="checkbox" id="tblAll"> Show every metric</label>
         <span class="spacer"></span>
-        <button id="btnWide" class="primary small">Export CSV (one row per trial)</button>
-        <button id="btnLong" class="ghost small">Export long format (R / JASP)</button>
-        <button id="btnCopy" class="ghost small">Copy CSV</button>
+        <button id="btnWide" class="primary small">Export CSV</button>
+        <button id="btnLong" class="small">Long format (R / JASP)</button>
+        <button id="btnCopy" class="small">Copy CSV</button>
       </div>
       <div id="resultsTable" class="table-scroll"></div>
     </section>
@@ -127,11 +158,14 @@
 
 <dialog id="settingsDlg">
   <form method="dialog" id="settingsForm">
-    <h2>Analysis settings</h2>
-    <p class="muted small">Defaults follow Hawkin Dynamics / VALD and the published methods listed in Methods. Change only with a reason, and report it.</p>
+    <h2>Settings</h2>
+    <p class="hint">Defaults follow Hawkin Dynamics / VALD and the methods listed under Methods. Change them only with a reason, and report any change.</p>
+    <h4>Analysis</h4>
     <div class="set-grid" id="setGrid"></div>
+    <h4>Drop catch phase names</h4>
+    <div class="set-grid" id="setPhases"></div>
     <div class="dlg-actions">
-      <button type="button" id="btnDefaults" class="ghost">Restore defaults</button>
+      <button type="button" id="btnDefaults">Restore defaults</button>
       <button value="ok" class="primary">Apply</button>
     </div>
   </form>

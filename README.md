@@ -46,17 +46,49 @@ If the file name has no test code, the test is detected from the force trace. Yo
 
 Metric names follow the Hawkin Dynamics metric database. The app's **Methods** tab lists every metric with its definition and source, plus the full reference list.
 
+### Drop catch phase model
+
+| Phase | From → to | What it reflects |
+|---|---|---|
+| **Release** | Onset → feet leave the plate | Unweighting / pull-under speed |
+| **Free fall** | Take-off → touchdown | Sets entry speed (contact velocity) |
+| **Braking** | Touchdown → 90% stop | Eccentric deceleration. Split into **impact** (0–50 ms), **reflex window** (50–100 ms) and **voluntary** (> 100 ms) |
+| **Stick** | 90% stop → stable | Settling: "stick it", "be the statue" |
+| **Hold** | Stable for 1 s | Hawkin stabilisation criterion met |
+
+The braking phase is drawn to the 90% stop, because the v = 0 point drifts as the COM creeps into the catch. Hawkin's v = 0 landing phase is still reported. Phase names can be changed in Settings.
+
+A drop catch is a *deceleration eccentric* in Handford, Bright et al.'s eccentric framework: stop as quickly as possible with minimal displacement. The Catch map in Compare plots stopping distance against time to 90% stop, so you can see deceleration-style and dissipating-style catches.
+
 ### Reflexive eccentric metrics
 
-Besides the Hawkin landing metrics (contact velocity, landing phase, LPI, time to stabilisation, impact RFD, L/R), the RES analysis reports:
+- **Brake timing (Stu McMillan: a rapid, instinctive response to eccentric loading):**
+  - time to 90% stop
+  - braking done by 50 / 100 ms
+  - braking centroid
+  - impact / reflex / voluntary window shares
+  - impact : active ratio
+  - peak active braking force and its RFD
+- **Stiffness and control (Anthony Donskov: stiffness, force absorption, "emergency brakes", "be the statue"):**
+  - vertical stiffness
+  - stopping distance
+  - deceleration (g)
+  - eccentric work
+  - time to stabilisation
+  - rebound after the catch
+  - force oscillations in the stick
+  - post-catch steadiness
+- **Matt Jordan (CMJ):**
+  - net eccentric deceleration impulse
+  - concentric impulse 0–100 ms
+  - Δ(Vmax − Vtakeoff)
+  - phase impulse asymmetry
+  - the "optimal braking vs braking deficient" pattern, measured as braking share of net impulse, force centroid and late spike ratio
+- **Split stance:**
+  - front/rear braking share
+  - braking onset lag
 
-- **Time to 90% stop:** touchdown until 90% of the peak downward velocity has been removed. It is robust where the v = 0 point is not.
-- **Braking done by 50 / 100 ms:** net impulse as a % of the impulse needed to stop (m·|v contact|). This quantifies an early ("optimal") versus late ("braking deficient") strategy.
-- **B1|B2 index:** first-half / second-half braking net impulse.
-- **Avg / peak deceleration (g), stopping distance, vertical stiffness, eccentric work.**
-- **Post-catch steadiness:** force SD over the stable second ("be the statue").
-- **Drop initiation time:** how fast the athlete gets out from under the load.
-- **External load and load–response plots across conditions.**
+Metrics without a published source are derived from the same force, velocity and displacement data. Report them as derived, and check their reliability in your own data.
 
 ## Validation
 
