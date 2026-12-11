@@ -1,0 +1,31 @@
+{
+ "title": "Leo Sinclair pilot session",
+ "note": "Real Kistler BioWare exports from a pilot session on 11 Dec 2026 (2 plates, 1000 Hz): reflexive eccentric drop catches at bodyweight and 20/40/60/80% body-mass load, plus CMJ, squat jumps and pogo hops.",
+ "files": [
+  "Leo_CMJ_1.txt",
+  "Leo_CMJ_2.txt",
+  "Leo_CMJ_3.txt",
+  "Leo_HOP_1.txt",
+  "Leo_HOP_2.txt",
+  "Leo_HOP_3.txt",
+  "Leo_RES_20_DROP_1.txt",
+  "Leo_RES_20_DROP_2.txt",
+  "Leo_RES_20_DROP_3.txt",
+  "Leo_RES_40_DROP_1.txt",
+  "Leo_RES_40_DROP_2.txt",
+  "Leo_RES_40_DROP_3.txt",
+  "Leo_RES_60_DROP_1.txt",
+  "Leo_RES_60_DROP_2.txt",
+  "Leo_RES_60_DROP_3.txt",
+  "Leo_RES_80_DROP_1.txt",
+  "Leo_RES_80_DROP_2.txt",
+  "Leo_RES_80_DROP_3.txt",
+  "Leo_RES_BW_CTR_1.txt",
+  "Leo_RES_BW_DROP_1.txt",
+  "Leo_RES_BW_DROP_2.txt",
+  "Leo_RES_BW_DROP_3.txt",
+  "Leo_SJ_1.txt",
+  "Leo_SJ_2.txt",
+  "Leo_SJ_3.txt"
+ ]
+}

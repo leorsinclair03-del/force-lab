@@ -21,6 +21,7 @@
     contactThreshold: 20,    // N, initial flight detection
     minContact: 0.010,       // s, contacts shorter than this are noise
     minFlight: 0.015,        // s
+    minContactPeak: 100,     // N, a contact must reach this force to count (filters flight-phase bumps)
     lakeTrim: 0.030,         // s trimmed from each end of the flight before mean+5SD
     useLake: true,
     ttsBand: 0.05,           // fraction of system weight
@@ -245,11 +246,14 @@
         out.push({ s: i, e: j }); i = j;
       } else i++;
     }
-    // merge flights separated by very short contacts
+    // merge flights separated by contacts that are too short (< minContact) or too weak (peak < minContactPeak):
+    // small bumps during flight (plate ringing, a brushed foot) are not ground contacts
     const merged = [];
     for (const f of out) {
       const last = merged[merged.length - 1];
-      if (last && (f.s - last.e) < minContact * fs) last.e = f.e; else merged.push({ s: f.s, e: f.e });
+      let weak = false;
+      if (last) { let pk = -Infinity; for (let i = last.e; i < f.s; i++) if (F[i] > pk) pk = F[i]; weak = pk < (DEFAULTS.minContactPeak || 100); }
+      if (last && ((f.s - last.e) < minContact * fs || weak)) last.e = f.e; else merged.push({ s: f.s, e: f.e });
     }
     return merged.filter(f => (f.e - f.s) >= minFlight * fs);
   }

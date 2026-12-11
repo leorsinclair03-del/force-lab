@@ -75,17 +75,16 @@
   function num(key, val) { return E.display(key, val); }
   function fmt(key, val) {
     const v = num(key, val); if (v == null) return '–';
-    if (Math.abs(v) >= 10000) return Math.round(v).toLocaleString('en-GB');
-    return v.toFixed(dp(key));
+    return fmtN(v, dp(key));
   }
-  const fmtN = (v, d) => v == null || !isFinite(v) ? '–' : (Math.abs(v) >= 10000 ? Math.round(v).toLocaleString('en-GB') : v.toFixed(d));
+  const fmtN = (v, d) => { if (v == null || !isFinite(v)) return '–'; if (Math.abs(v) >= 10000) return Math.round(v).toLocaleString('en-GB'); const s = v.toFixed(d); return /^-0(\.0+)?$/.test(s) ? s.slice(1) : s; };
 
   /* ---------------- files ---------------- */
-  function handleFiles(files) {
+  function handleFiles(files, cb) {
     const arr = Array.from(files);
     let pending = arr.length;
     if (!pending) return;
-    const done = () => { if (--pending === 0) afterLoad(); };
+    const done = () => { if (--pending === 0) { afterLoad(); if (cb) cb(); } };
     arr.forEach(f => {
       if (/\.dat$/i.test(f.name)) { toast(f.name + ': BioWare .dat is Kistler\'s raw binary. Export the trial as ASCII text from BioWare and drop the .txt.', 7000); return done(); }
       if (/\.(xlsx?|xls)$/i.test(f.name)) { toast(f.name + ': save the sheet as CSV first.'); return done(); }
@@ -115,6 +114,20 @@
     });
   }
   function afterLoad() { sortTrials(); analyseAll(); renderAll(); }
+  async function loadDemo() {
+    try {
+      toast('Loading the demo session…', 8000);
+      const man = await (await fetch('demo/manifest.json')).json();
+      const files = await Promise.all(man.files.map(async f => { const r = await fetch('demo/' + encodeURIComponent(f)); if (!r.ok) throw new Error(f); return new File([await r.text()], f, { type: 'text/plain' }); }));
+      const fresh = files.filter(f => !state.trials.some(t => t.filename === f.name));
+      if (!fresh.length) return toast('The demo session is already loaded.');
+      handleFiles(fresh, () => {
+        const t = state.trials.find(x => x.meta.type === 'RES' && /DROP/.test(x.meta.condition)) || state.trials.find(x => x.meta.type === 'RES');
+        if (t) { state.current = t.id; setTab('trial'); renderSide(); }
+        toast(man.note, 6000);
+      });
+    } catch (e) { toast('Could not load the demo files. The demo works on the hosted page, not when index.html is opened straight from disk.', 7000); }
+  }
 
   /* ---------------- analysis ---------------- */
   function analyseAll() {
@@ -151,7 +164,8 @@
   function stats(vals) {
     const v = vals.filter(x => x != null && isFinite(x)); const n = v.length; if (!n) return null;
     const m = v.reduce((a, b) => a + b, 0) / n; const s = n > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - m) * (b - m), 0) / (n - 1)) : null;
-    return { n, m, s, cv: s != null && m ? Math.abs(s / m * 100) : null };
+    const cv = s != null && Math.abs(m) > 1e-9 ? Math.abs(s / m * 100) : null;
+    return { n, m, s, cv: cv != null && cv < 100 ? cv : null };
   }
 
   /* ---------------- sidebar ---------------- */
@@ -237,7 +251,7 @@
   }
   function renderRibbon(t) {
     const r = t.result, box = $('#ribbon'); box.innerHTML = '';
-    if (r.error) return;
+    if (r.error || t.meta.type === 'RJ') return;
     const segs = ribbonSegments(r); if (!segs.length) return;
     const fs = t.rec.fs, total = segs[segs.length - 1].i1 - segs[0].i0;
     box.innerHTML = segs.map(s => {
@@ -672,7 +686,7 @@
       const ts = order.groups.get(g);
       h += '<tr><td class="l"><i class="swatch" style="background:' + order.colour(g) + '"></i>' + esc(g) + '</td><td>' + ts.length + '</td>' + keys.map(k => {
         const st = stats(ts.map(t => num(k, t.result.metrics[k]))); if (!st) return '<td>–</td>';
-        return '<td>' + fmtN(st.m, dp(k)) + (st.s != null ? ' <span class="hint">± ' + fmtN(st.s, dp(k)) + ' (' + st.cv.toFixed(1) + '%)</span>' : '') + '</td>';
+        return '<td>' + fmtN(st.m, dp(k)) + (st.s != null ? ' <span class="hint">± ' + fmtN(st.s, dp(k)) + (st.cv != null ? ' (' + st.cv.toFixed(1) + '%)' : '') + '</span>' : '') + '</td>';
       }).join('') + '</tr>';
     });
     box.innerHTML = h + '</table></div><p class="hint">CV% = SD / mean × 100 across trials. A change between conditions or sessions needs to be bigger than this trial-to-trial noise to mean much.</p>';
@@ -839,6 +853,8 @@
   $('#btnLong').addEventListener('click', exportLong);
   $('#btnPrev').addEventListener('click', () => step(-1));
   $('#btnNext').addEventListener('click', () => step(1));
+  $('#btnDemo').addEventListener('click', loadDemo);
+  $('#btnDemoSide').addEventListener('click', loadDemo);
   $('#btnClear').addEventListener('click', () => { if (!state.trials.length) return; state.trials = []; state.athletes = {}; state.current = null; renderAll(); });
   $('#btnSettings').addEventListener('click', openSettings);
   $('#settingsForm').addEventListener('submit', applySettings);
@@ -861,5 +877,6 @@
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (state.tab === 'trial' && cur()) drawTrialChart(cur()); });
 
   renderAll();
+  if (location.hash === '#demo') loadDemo();
   window.ForceLab = { state, handleFiles, analyseAll, renderAll };
 })();

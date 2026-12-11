@@ -109,6 +109,9 @@ main { padding: 26px 30px 80px; max-width: 1400px; width: 100%; }
 .kicker { font-weight: 700; color: var(--muted); margin: 0 0 10px; }
 .empty h1 { font-size: clamp(32px, 4.4vw, 52px); font-weight: 800; letter-spacing: -0.03em; line-height: 1.04; }
 .lede { font-size: 17px; color: var(--ink2); max-width: 640px; margin: 16px 0 26px; }
+.demo-cta { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin: -6px 0 26px; }
+.demo-cta .primary { padding: 12px 20px; font-size: 15px; background: var(--accent); color: var(--ink); border-color: var(--accent); }
+.demo-cta .primary:hover { background: #f5dc00; }
 .phase-demo { display: flex; height: 54px; border-radius: var(--r); overflow: hidden; margin-bottom: 26px; }
 .phase-demo .ph { display: flex; align-items: center; padding: 0 14px; color: #fff; font-weight: 700; font-size: 14px; }
 .ph.release { background: var(--c-release); flex: 2; } .ph.freefall { background: var(--c-freefall); flex: 1; } .ph.braking { background: var(--c-braking); flex: 3; }

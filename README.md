@@ -100,6 +100,10 @@ node test/validate.js            # checks the engine against them
 
 Every check is within 2% of the known value, except drop-jump RSI and drop height, which are within 3%. The remaining differences are the threshold effects built into the published methods.
 
+## Demo
+
+Click **Load the demo session**, or open the page with `#demo` on the end of the address. That loads Leo's real pilot session (`demo/`): 25 Kistler trials, including drop catches at bodyweight and 20/40/60/80% body-mass load, CMJ, squat jumps and pogo hops.
+
 ## Run it
 
 Open `index.html` in any modern browser; no install is needed. It is hosted with GitHub Pages under Settings → Pages → Deploy from branch → `main` / root.

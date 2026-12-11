@@ -41,7 +41,7 @@
     <div id="athletes"></div>
     <div id="trialList" class="trial-list"></div>
     <div class="side-foot">
-      <button id="btnClear" class="link">Clear all trials</button>
+      <button id="btnDemoSide" class="link">Load demo session</button> · <button id="btnClear" class="link">Clear all trials</button>
       <p>Name files <code>Athlete_TEST_Condition_Trial</code><br>e.g. <code>Leo_RES_80_DROP_1</code></p>
     </div>
   </aside>
@@ -52,6 +52,10 @@
         <p class="kicker">Force Lab</p>
         <h1>Drop raw force files in.<br>Get the catch, phase by phase.</h1>
         <p class="lede">Every trial is analysed in your browser, using the published methods behind Hawkin Dynamics and VALD. The test type comes from the file name, or is detected from the trace.</p>
+        <div class="demo-cta">
+          <button id="btnDemo" class="primary">Load the demo session</button>
+          <span class="hint">Leo's real pilot data: 25 trials. Drop catches at bodyweight and 20–80% load, plus CMJ, SJ and pogo hops.</span>
+        </div>
         <div class="phase-demo" aria-hidden="true">
           <span class="ph release">Release</span><span class="ph freefall">Free fall</span><span class="ph braking">Braking</span><span class="ph stick">Stick</span><span class="ph hold">Hold</span>
         </div>
