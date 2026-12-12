@@ -22,20 +22,51 @@
     contactTime: -1, timeToTakeoff: -1, peakPropulsivePower: 1, relPeakPropulsivePower: 1, relPeakPropulsiveForce: 1, peakForce: 1, netPeakForce: 1, relNetPeakForce: 1, RFD100: 1, RFD200: 1,
     top5RSI: 1, peakRSI: 1, avgContactTime: -1, avgJumpHeight: 1, springLikeCorrelation: 1, preJumpDip: -1 };
 
-  const SETTINGS_KEY = 'forcelab.settings.v2';
+  const SETTINGS_KEY = 'forcelab.settings.v3';
+  // ['#', heading, note] starts a section; otherwise [key, label, type, help]
   const SETTING_FIELDS = [
-    ['filterHz', 'Low-pass filter (Hz)', 'number', '0 = off, as Hawkin/VALD. Butterworth 2nd order, dual pass (Winter 2009).'],
-    ['weighWindow', 'Weighing window (s)', 'number', 'Quiet stance used for system weight (McMahon et al. 2018).'],
-    ['onsetSD', 'Onset threshold (× SD)', 'number', 'Weight ± this many SD (Owen et al. 2014).'],
-    ['onsetBackMs', 'Onset shift back (ms)', 'number', 'Then step back this far (Owen et al. 2014).'],
-    ['contactThreshold', 'Initial contact threshold (N)', 'number', 'Finds the flight before the Lake refinement.'],
-    ['useLake', 'Lake et al. (2018) flight threshold', 'checkbox', 'Flight-noise mean + 5 SD. Recommended.'],
+    ['#', 'Signal and plates', 'Applies to every test.'],
+    ['filterHz', 'Low-pass filter (Hz)', 'number', '0 = off (raw data, as Hawkin and VALD). Otherwise 2nd-order Butterworth, dual pass (Winter 2009).'],
+    ['offsetCorrect', 'Zero-offset correction from the flight phase', 'checkbox', 'Subtracts each plate\'s mean reading while nobody is on it (flight, 30 ms trimmed each end) from the whole trace. Corrects system mass and the free-fall acceleration for any plate zero error.'],
+    ['leftPlate', 'Which plate is LEFT?', 'select:0=Plate 1 (FP1)|1=Plate 2 (FP2)', 'Asymmetry = (R − L)/max × 100 (VALD).'],
+    ['sideNames', 'Side labels', 'select:LR=Left / Right|FR=Front / Rear', 'Front / Rear for split-stance catches.'],
+    ['#', 'System weight (weighing)', 'Every acceleration is (F − system weight) / system mass, so this sets the accuracy of everything integrated.'],
+    ['weighMethod', 'Weighing period', 'select:stillest=Quietest window before the movement|beforeOnset=Window ending at the start of movement|first=First window of the recording', 'Quietest window as McMahon et al. (2018). The window ending at the start of movement keeps the weighing right next to the jump; the first window matches systems that prompt the athlete to stand still first.'],
+    ['weighWindow', 'Weighing window (s)', 'number', '1 s is standard (McMahon et al. 2018).'],
+    ['#', 'Start of movement', 'Velocity and displacement are set to zero here, so the shift back must land in quiet standing.'],
+    ['onsetDir', 'Search direction', 'select:backward=Backward from the movement (robust to sway)|forward=Forward from the weighing (Owen et al. 2014)', 'Backward: from the unweighting minimum (CMJ, drop) or propulsive peak (SJ) back to the last sample inside the band.'],
+    ['onsetThrType', 'Threshold', 'select:sd=System weight ± k × SD|pct=System weight ± % of system weight|abs=System weight ± fixed force', '5 SD is the reference method (Owen et al. 2014); Pinto & Callaghan (2023) compare alternatives.'],
+    ['onsetSD', 'k (× SD of weighing)', 'number', 'Used when the threshold is k × SD.'],
+    ['onsetPct', '% of system weight', 'number', 'Used when the threshold is a % of system weight.'],
+    ['onsetAbs', 'Fixed force (N)', 'number', 'Used when the threshold is a fixed force.'],
+    ['onsetBackMs', 'Shift back (ms)', 'number', 'Moved this far earlier, where v = 0 and displacement = 0 (30 ms, Owen et al. 2014).'],
+    ['#', 'Take-off and landing (flight detection)', ''],
+    ['contactThreshold', 'Initial contact threshold (N)', 'number', 'Finds the flights before the Lake refinement; also the fixed threshold if Lake is off.'],
+    ['useLake', 'Flight-noise threshold (Lake et al. 2018)', 'checkbox', 'Threshold = flight mean + k SD, from the trimmed flight. Recommended.'],
+    ['lakeK', 'Flight threshold k (× SD)', 'number', '5 in Lake et al. (2018).'],
+    ['lakeTrimMs', 'Flight trim (ms)', 'number', 'Trimmed from each end of the flight before the mean and SD (30 ms).'],
+    ['minContactPeak', 'Minimum contact peak (N)', 'number', 'A burst in the air that never reaches this is plate ringing, not a contact.'],
+    ['#', 'Numerical integration', ''],
+    ['integMethod', 'Integration rule', 'select:trapezoid=Trapezoid (Chavda et al. 2018)|rectangle=Rectangle / forward Euler (Street et al. 2001)', 'Trapezoid is more accurate at the same sample rate; rectangle matches older spreadsheets.'],
+    ['#', 'Countermovement jump', ''],
+    ['cmjPhaseModel', 'Phase model', 'select:mcmahon=Unweighting, braking, propulsion (McMahon et al. 2018)|harry=Unloading, yielding, braking, propulsion (Harry et al. 2020)', 'Harry splits unweighting at minimum force into unloading and yielding.'],
+    ['#', 'Squat jump', ''],
+    ['sjCMTolPct', 'Countermovement tolerance (% SW)', 'number', '0 = flag any dip below the start-of-movement band (as Hawkin).'],
+    ['#', 'Reflexive eccentric squat (RES)', 'Drop-landing protocol: feet leave the plate. Trials where they do not are still analysed and flagged.'],
+    ['resIntegration', 'Primary integration', 'select:forward=Forward from quiet stance|reverse=Reverse from the final still second', 'The other direction is always run as a check (Baca 1999; Vanrenterghem et al. 2001).'],
+    ['stopPct', 'Stop (% of peak velocity removed)', 'number', '90% by default: the braking phase is drawn to here.'],
+    ['zeroTol', 'Lowest-point tolerance (m/s)', 'number', 'Lowest point = first v ≥ 0 after the stop; if velocity creeps just below zero, the first v ≥ −tolerance (capped at +0.5 s).'],
+    ['brakeEnd', 'Braking metrics end at', 'select:low=Lowest point (Hawkin landing phase)|stop=The stop', 'Window shares, centroid, B1|B2, peaks, work and average deceleration.'],
+    ['impactWin', 'Impact window (ms)', 'number', 'Impact share: 0 to this (50 ms).'],
+    ['reflexWin', 'Reflex window end (ms)', 'number', 'Reflex share: impact window to this (100 ms; Komi 2000; Taube et al. 2012).'],
     ['ttsBandPct', 'Stabilisation band (% SW)', 'number', 'Hawkin: within 5% of system weight…'],
     ['ttsHold', 'Stabilisation hold (s)', 'number', '…for at least 1 s.'],
-    ['imtpOnsetBackMs', 'IMTP onset shift back (ms)', 'number', '0 = onset at weighing + 5 SD (Dos\'Santos et al. 2017).'],
+    ['#', '10/5 rebound and pogo', ''],
+    ['rsiDef', 'RSI definition', 'select:ft=Flight time ÷ contact time (Hawkin)|jh=Jump height ÷ contact time (Flanagan & Comyns 2008)', 'Both are always exported; this one drives the 10/5 score.'],
+    ['rjMaxContact', 'Longest contact counted (s)', 'number', 'Longer contacts are not rebounds.'],
+    ['#', 'Drop jump and IMTP', ''],
     ['dropHeightCm', 'Box height for DJ / DL (cm)', 'number', 'Only used as Hawkin\'s last fallback.'],
-    ['leftPlate', 'Which plate is LEFT?', 'select:0=Plate 1 (FP1)|1=Plate 2 (FP2)', 'Asymmetry = (R − L)/max × 100.'],
-    ['sideNames', 'Side labels', 'select:LR=Left / Right|FR=Front / Rear', 'Front / Rear for split-stance catches.']
+    ['imtpOnsetBackMs', 'IMTP onset shift back (ms)', 'number', '0 = onset at weighing + 5 SD (Dos\'Santos et al. 2017).']
   ];
   const PHASE_KEYS = [['release', 'Release', 'Onset → feet leave the plate (unweighting)'], ['freefall', 'Free fall', 'Feet off the plate'], ['braking', 'Braking', 'Touchdown → 90% stop (eccentric deceleration)'], ['stick', 'Stick', '90% stop → stable (stabilisation)'], ['hold', 'Hold', 'Stable for the hold time']];
 
@@ -48,14 +79,26 @@
   };
   let chart = null, cmpChart = null, idSeq = 1;
 
-  function defaultSettings() { return { filterHz: 0, weighWindow: 1, onsetSD: 5, onsetBackMs: 30, contactThreshold: 20, useLake: true, ttsBandPct: 5, ttsHold: 1, imtpOnsetBackMs: 0, dropHeightCm: 0, leftPlate: 0, sideNames: 'LR', phaseNames: Object.fromEntries(PHASE_KEYS.map(p => [p[0], p[1]])) }; }
+  function defaultSettings() {
+    return { filterHz: 0, offsetCorrect: false, leftPlate: 0, sideNames: 'LR', weighMethod: 'stillest', weighWindow: 1,
+      onsetDir: 'backward', onsetThrType: 'sd', onsetSD: 5, onsetPct: 2.5, onsetAbs: 20, onsetBackMs: 30,
+      contactThreshold: 20, useLake: true, lakeK: 5, lakeTrimMs: 30, minContactPeak: 100, integMethod: 'trapezoid',
+      cmjPhaseModel: 'mcmahon', sjCMTolPct: 0, resIntegration: 'forward', stopPct: 90, zeroTol: 0.02, brakeEnd: 'low',
+      impactWin: 50, reflexWin: 100, ttsBandPct: 5, ttsHold: 1, rsiDef: 'ft', rjMaxContact: 1.0,
+      imtpOnsetBackMs: 0, dropHeightCm: 0, phaseNames: Object.fromEntries(PHASE_KEYS.map(p => [p[0], p[1]])) };
+  }
   function loadSettings() { try { const s = JSON.parse(localStorage.getItem(SETTINGS_KEY)); const d = defaultSettings(); if (s) { Object.assign(d, s); d.phaseNames = Object.assign(defaultSettings().phaseNames, s.phaseNames || {}); } return d; } catch (e) { return defaultSettings(); } }
   function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings)); } catch (e) { /* storage unavailable */ } }
   function engineOpts(extra) {
     const s = state.settings;
     return Object.assign({
-      filterHz: +s.filterHz || 0, weighWindow: +s.weighWindow || 1, onsetSD: +s.onsetSD || 5, onsetBack: (+s.onsetBackMs || 0) / 1000,
-      contactThreshold: +s.contactThreshold || 20, useLake: !!s.useLake, ttsBand: (+s.ttsBandPct || 5) / 100, ttsHold: +s.ttsHold || 1,
+      filterHz: +s.filterHz || 0, offsetCorrect: !!s.offsetCorrect, weighMethod: s.weighMethod, weighWindow: +s.weighWindow || 1,
+      onsetDir: s.onsetDir, onsetThrType: s.onsetThrType, onsetSD: +s.onsetSD || 5, onsetPct: +s.onsetPct || 2.5, onsetAbs: +s.onsetAbs || 20,
+      onsetBack: (+s.onsetBackMs || 0) / 1000, contactThreshold: +s.contactThreshold || 20, useLake: !!s.useLake, lakeK: +s.lakeK || 5,
+      lakeTrim: (+s.lakeTrimMs >= 0 ? +s.lakeTrimMs : 30) / 1000, minContactPeak: +s.minContactPeak || 100, integMethod: s.integMethod,
+      cmjPhaseModel: s.cmjPhaseModel, sjCMTolerance: (+s.sjCMTolPct || 0) / 100, resIntegration: s.resIntegration,
+      stopPct: +s.stopPct || 90, zeroTol: +s.zeroTol >= 0 ? +s.zeroTol : 0.02, brakeEnd: s.brakeEnd, impactWin: +s.impactWin || 50, reflexWin: +s.reflexWin || 100,
+      ttsBand: (+s.ttsBandPct || 5) / 100, ttsHold: +s.ttsHold || 1, rsiDef: s.rsiDef, rjMaxContact: +s.rjMaxContact || 1.0,
       imtpOnsetBack: (+s.imtpOnsetBackMs || 0) / 1000, dropHeight: (+s.dropHeightCm || 0) / 100 || null, leftPlate: +s.leftPlate || 0
     }, extra || {});
   }
@@ -526,13 +569,13 @@
 
   /* metric grouping */
   const GROUPS = [
-    ['Load, weighing & data quality', /^(systemWeight|systemMass|weighSD|bodyMass|externalLoad|externalLoadPct|endWeightDiff|integrationAgreement|contactVelocityReverse|impulseCheck|boxHeight)$/],
+    ['Load, weighing & data quality', /^(systemWeight|systemMass|weighSD|bodyMass|externalLoad|externalLoadPct|endWeightDiff|integrationAgreement|contactVelocityReverse|impulseCheck|boxHeight|onsetThreshold|flightOffset|feetLeftPlate|pdvForward|pdvReverse|velocityAtOnsetReverse)$/],
     ['Left / right', /^(left|right|asym|brakingLoadShareL|brakingOnsetLag)/],
-    ['Release & free fall', /^(dropInitiationTime|minDropForce|flightTime|takeoffVelocity)$/],
+    ['Release & free fall', /^(dropInitiationTime|minDropForce|flightTime|takeoffVelocity|pbvFFd|pbvFFdepth|pbvLoc|pbvDisp)$/],
     ['Jump outcome', /^(jumpHeight|jumpHeightFT|takeoffVelocity|jumpMomentum|peakVelocity|flightTime|mRSI|RSI|RSI_TOV|contactTime|dropHeight|contactVelocity|timeToTakeoff|preJumpDip|deltaVmaxVto)$/],
-    ['Braking', /^(brakingPerformanceIndex|netBrakingImpulse90|contactVelocity|landingHeight|peakDownwardVelocity|impactPhase|timeTo90Stop|landingPerformanceIndex|peakForce|relPeakForce|peakForceBW|timeToPeakForce|avgImpactForce|relAvgImpactForce|impactImpulse|impactNetImpulse|relImpactNetImpulse|impactRFD|avgImpactVelocity|peakImpactPower|avgImpactPower|relPeakImpactPower|relAvgImpactPower|eccentricWork|relEccentricWork|stoppingDistance|stabilityDepth|verticalStiffness|avgDeceleration|peakDeceleration|impactPeak|timeToImpactPeak|peakActive|relPeakActive|timeToPeakActive|impactActiveRatio|activeBrakingRFD)/],
+    ['Braking', /^(brakingPerformanceIndex|netBrakingImpulse90|contactVelocity|landingHeight|peakDownwardVelocity|impactPhase|timeTo90Stop|landingPerformanceIndex|peakForce|relPeakForce|peakForceBW|timeToPeakForce|avgImpactForce|relAvgImpactForce|impactImpulse|impactNetImpulse|relImpactNetImpulse|impactRFD|avgImpactVelocity|peakImpactPower|avgImpactPower|relPeakImpactPower|relAvgImpactPower|eccentricWork|relEccentricWork|stoppingDistance|stabilityDepth|verticalStiffness|netVerticalStiffness|avgDeceleration|peakDeceleration|impactPeak|timeToImpactPeak|peakActive|relPeakActive|timeToPeakActive|impactActiveRatio|activeBrakingRFD)/],
     ['Braking signature', /^(F50|F100|RFD50|RFD100|netImp50|netImp100|brakingFrontLoad50|brakingFrontLoad100|b1Impulse|b2Impulse|b1b2Index|share|brakingCentroid)/],
-    ['Phases & timing', /^(unweightingPhase|unweightingPct|brakingPhase|brakingPct|propulsivePhase|propulsivePct|unweightingNetImpulse)$/],
+    ['Phases & timing', /^(unweightingPhase|unweightingPct|brakingPhase|brakingPct|propulsivePhase|propulsivePct|unweightingNetImpulse|unloadingPhase|yieldingPhase|yieldingNetImpulse|minForceUnweighting|pbvFFd|pbvFFdepth|pbvLoc|pbvDisp)$/],
     ['Braking (eccentric deceleration)', /^(peakNegVelocity|countermovementDepth|forceAtMinDisp|relForceAtMinDisp|stiffness|avgBraking|peakBraking|relAvgBraking|relPeakBraking|brakingImpulse|brakingNetImpulse|relBrakingNetImpulse|brakingRFD|eccDecelRFD|timeToPeakBrakingForce|springLikeCorrelation|impactPeak|timeToImpactPeak|brakingImpulseShare|forceCentroidPct|lateSpikeRatio|eccConcMeanForceRatio)/],
     ['Propulsion', /^(avgPropulsive|peakPropulsive|relAvgPropulsive|relPeakPropulsive|propulsiveImpulse|propulsiveNetImpulse|relPropulsiveNetImpulse|p1|p2|impulseRatio|positive|sj|concImpulse100|relConcImpulse100)/],
     ['Isometric', /^(netPeakForce|relNetPeakForce|lengthOfPull|peakRFD20|netF|relF|imp\d|netImp\d|F\d|RFD\d)/],
@@ -772,7 +815,7 @@
   function renderMethods() {
     const s = state.settings, pn = s.phaseNames;
     let h = '<h2>Methods</h2><p>Every trial is processed with the published procedures that Hawkin Dynamics and VALD ForceDecks are built on. Current settings are in <b>bold</b>. Metric names follow the Hawkin metric database where one exists; derived reflexive-eccentric metrics are marked as such.</p>' +
-      '<h3>Drop catch phase model</h3><p>A reflexive eccentric drop catch is a <i>deceleration eccentric</i> in Handford, Bright et al.\'s framework: after impact, the body is brought to a stop as quickly as possible with minimal displacement (as opposed to a <i>dissipating</i> eccentric, a soft stop over a set distance, or a <i>rebound</i> eccentric, which reverses straight away).</p>' +
+      '<h3>Reflexive squat phase model</h3><p>A reflexive eccentric squat is a <i>deceleration eccentric</i> in Handford, Bright et al.\'s framework: after impact, the body is brought to a stop as quickly as possible with minimal displacement (as opposed to a <i>dissipating</i> eccentric, a soft stop over a set distance, or a <i>rebound</i> eccentric, which reverses straight away).</p>' +
       '<div class="table-scroll" style="max-height:none;margin-bottom:12px"><table class="data phase-table"><tr><th class="l">Phase</th><th class="l">From → to</th><th class="l">What it reflects</th></tr>' +
       '<tr><td class="l"><i class="swatch" style="background:' + PC.release + '"></i>' + esc(pn.release) + '</td><td class="l">Onset (weight − 5 SD, −30 ms) → feet leave the plate</td><td class="l" style="white-space:normal">How fast the athlete gets out from under the load (the unweighting / pull-under)</td></tr>' +
       '<tr><td class="l"><i class="swatch" style="background:' + PC.freefall + '"></i>' + esc(pn.freefall) + '</td><td class="l">Take-off → touchdown (Lake threshold)</td><td class="l" style="white-space:normal">Sets the entry speed (contact velocity)</td></tr>' +
@@ -783,10 +826,13 @@
       '<p><b>Latency windows.</b> Short- and medium-latency stretch reflexes appear roughly 30–80 ms after ground contact, and voluntary (long-latency) control from about 100–120 ms (Komi 2000; Taube et al. 2012). Allowing for electromechanical delay, braking force produced 50–100 ms after touchdown sits in the window where reflexes can contribute, and force from 0–50 ms reflects impact and pre-activation. These are <b>time windows, not proof of neural origin</b>; pair them with EMG to make that claim.</p>' +
       '<h3>Signal and events</h3><ul>' +
       '<li>Vertical force = sum of the plates. ' + sideL() + ' = Plate ' + (+s.leftPlate + 1) + '. Filter: <b>' + (+s.filterHz ? s.filterHz + ' Hz low-pass Butterworth, dual pass (Winter 2009)' : 'none (raw data, as Hawkin/VALD)') + '</b>.</li>' +
-      '<li><b>System weight</b>: mean of the quietest <b>' + s.weighWindow + ' s</b> before the movement (McMahon et al. 2018).</li>' +
-      '<li><b>Onset</b>: weight ± <b>' + s.onsetSD + ' SD</b>, then <b>' + s.onsetBackMs + ' ms</b> earlier (Owen et al. 2014).</li>' +
-      '<li><b>Take-off / touchdown</b>: flight-noise mean + 5 SD with 30 ms trimmed (' + (s.useLake ? '<b>on</b>' : '<b>off</b>') + ', Lake et al. 2018).</li>' +
-      '<li><b>Velocity and displacement</b>: forward trapezoid integration from onset (Moir 2008; Chavda et al. 2018). Drop jumps and box landings use reverse integration from a still final second (Baca 1999; Hawkin 2025). Drop catches are also reverse-integrated as a quality check.</li>' +
+      '<li><b>System weight</b>: mean of the <b>' + ({ stillest: 'quietest ' + s.weighWindow + ' s before the movement', beforeOnset: s.weighWindow + ' s ending at the start of movement', first: 'first ' + s.weighWindow + ' s of the recording' }[s.weighMethod] || '') + '</b> (McMahon et al. 2018).' + (s.offsetCorrect ? ' The plate zero offset (mean force in flight) is <b>subtracted first</b>.' : '') + '</li>' +
+      '<li><b>Start of movement</b>: searched <b>' + (s.onsetDir === 'forward' ? 'forward from the end of the weighing' : 'backward from the movement (unweighting minimum or propulsive peak)') + '</b> for the ' + (s.onsetDir === 'forward' ? 'first sample outside' : 'last sample inside') + ' system weight ± <b>' + ({ sd: s.onsetSD + ' SD', pct: s.onsetPct + '% of system weight', abs: s.onsetAbs + ' N' }[s.onsetThrType] || '') + '</b>, then <b>' + s.onsetBackMs + ' ms</b> earlier (Owen et al. 2014). Velocity and displacement are zero there.</li>' +
+      '<li><b>Take-off / touchdown</b>: ' + (s.useLake ? 'flight-noise mean + <b>' + s.lakeK + ' SD</b> with <b>' + s.lakeTrimMs + ' ms</b> trimmed (Lake et al. 2018)' : 'fixed threshold of <b>' + s.contactThreshold + ' N</b>') + '. Contacts must reach ' + s.minContactPeak + ' N.</li>' +
+      '<li><b>Velocity and displacement</b>: <b>' + (s.integMethod === 'rectangle' ? 'rectangle (forward Euler)' : 'trapezoid') + '</b> integration of net force / system mass (Moir 2008; Chavda et al. 2018). CMJ and SJ: forward from the start of movement. Reflexive squat: <b>' + (s.resIntegration === 'reverse' ? 'reverse from the final still second' : 'forward from quiet stance') + '</b>, with the other direction run as a check (Baca 1999; Vanrenterghem et al. 2001). Drop jumps and box landings use reverse integration (Hawkin 2025).</li>' +
+      '<li><b>CMJ phases</b>: ' + (s.cmjPhaseModel === 'harry' ? '<b>unloading, yielding, braking, propulsion</b> (Harry et al. 2020)' : '<b>unweighting, braking, propulsion</b> (McMahon et al. 2018)') + '. <b>Free-fall index</b>: peak downward velocity / √(2g × displacement) (Kruczek et al. 2026); above 1 flags a processing error.</li>' +
+      '<li><b>Reflexive squat events</b>: the stop = <b>' + s.stopPct + '%</b> of peak downward velocity removed; lowest point = first v ≥ 0 after the stop, or v ≥ −<b>' + s.zeroTol + ' m/s</b> if it creeps (capped at +0.5 s); braking metrics end at the <b>' + (s.brakeEnd === 'stop' ? 'stop' : 'lowest point') + '</b>.</li>' +
+      '<li><b>10/5 RSI</b>: <b>' + (s.rsiDef === 'jh' ? 'jump height ÷ contact time (Flanagan & Comyns 2008)' : 'flight time ÷ contact time (Hawkin)') + '</b>, mean of the best 5.</li>' +
       '<li><b>Time to stabilisation</b>: force within ±<b>' + s.ttsBandPct + '%</b> of system weight for ≥ <b>' + s.ttsHold + ' s</b> (Hawkin).</li>' +
       '<li><b>Asymmetry</b>: (R − L)/max(R, L) × 100 (VALD).</li></ul>' +
       '<h3>Braking metrics drawn from coaches and researchers</h3><ul>' +
@@ -794,7 +840,7 @@
       '<li><b>Stu McMillan</b>: reflexive eccentrics train a rapid, instinctive response to eccentric loading. Measured here through brake timing: braking done by 50/100 ms, braking centroid, impact window shares, and impact : active ratio.</li>' +
       '<li><b>Anthony Donskov</b>: stiffness, force absorption and control, "emergency brakes", "be the statue". Measured here as vertical stiffness, stopping distance, average/peak deceleration, eccentric work, time to stabilisation, rebound after the catch, force oscillations and post-catch steadiness.</li></ul>' +
       '<p>Metrics without a published source are derived directly from the same force, velocity and displacement data and should be reported as such. Their reliability has not yet been established: check it in your own data (ICC, CV%) before relying on them.</p>' +
-      '<h3>Validation</h3><p>Checked against synthetic force traces with known answers (1.5 N noise per plate, 1000 Hz). CMJ take-off velocity was within 0.8%, drop-catch contact velocity within 0.3%, time to 90% stop within 1 ms, and drop-jump drop height within 2%. Scripts are in <code>test/</code>.</p>' +
+      '<h3>Validation</h3><p>Checked against synthetic force traces with known answers (1.5 N noise per plate, 1000 Hz). CMJ take-off velocity was within 0.8%, reflexive-squat contact velocity within 0.3%, time to 90% stop within 1 ms, and drop-jump drop height within 2%. Scripts are in <code>test/</code>.</p>' +
       '<h3>Metric dictionary</h3><div class="table-scroll" style="max-height:none"><table class="data"><tr><th class="l">Metric</th><th class="l">Unit</th><th class="l">Definition</th><th class="l">Source</th></tr>';
     Object.keys(E.MD).forEach(k => { const d = E.MD[k]; h += '<tr><td class="l">' + esc(label(k)) + '</td><td class="l">' + esc(d[1]) + '</td><td class="l" style="white-space:normal;min-width:300px">' + esc(d[3]) + '</td><td class="l" style="white-space:normal">' + esc(d[4]) + '</td></tr>'; });
     h += '</table></div><h3>References</h3><ol>' + E.REFERENCES.slice().sort().map(r => '<li>' + esc(r) + '</li>').join('') + '</ol>';
@@ -805,6 +851,7 @@
   function openSettings() {
     const g = $('#setGrid'); g.innerHTML = '';
     SETTING_FIELDS.forEach(([k, lab, type, help]) => {
+      if (k === '#') { g.appendChild(el('div', { class: 'set-sec' }, '<h4>' + lab + '</h4>' + (type ? '<p>' + type + '</p>' : ''))); return; }
       let inp;
       if (type === 'checkbox') inp = '<input type="checkbox" name="' + k + '"' + (state.settings[k] ? ' checked' : '') + '>';
       else if (type.startsWith('select:')) inp = '<select name="' + k + '">' + type.slice(7).split('|').map(o => { const [v, tx] = o.split('='); return '<option value="' + v + '"' + (String(state.settings[k]) === v ? ' selected' : '') + '>' + tx + '</option>'; }).join('') + '</select>';
@@ -817,7 +864,7 @@
   }
   function applySettings() {
     const f = $('#settingsForm');
-    SETTING_FIELDS.forEach(([k, , type]) => { const inp = f.elements[k]; if (!inp) return; state.settings[k] = type === 'checkbox' ? inp.checked : type.startsWith('select:') ? (isNaN(+inp.value) ? inp.value : +inp.value) : parseFloat(inp.value); });
+    SETTING_FIELDS.forEach(([k, , type]) => { if (k === '#') return; const inp = f.elements[k]; if (!inp) return; state.settings[k] = type === 'checkbox' ? inp.checked : type.startsWith('select:') ? (isNaN(+inp.value) ? inp.value : +inp.value) : parseFloat(inp.value); });
     PHASE_KEYS.forEach(([k, def]) => { const v = (f.elements['ph_' + k].value || '').trim(); state.settings.phaseNames[k] = v || def; });
     saveSettings(); analyseAll(); renderAll(); toast('Settings applied. Every trial was re-analysed.');
   }

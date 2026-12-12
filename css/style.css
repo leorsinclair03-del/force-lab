@@ -244,3 +244,7 @@ dialog::backdrop { background: rgba(22,24,29,.5); }
   .set-grid { grid-template-columns: 1fr; }
   .hero .v { font-size: 28px; }
 }
+.set-sec { grid-column: 1 / -1; border-top: 1px solid rgba(0,0,0,.08); padding-top: 10px; margin-top: 4px; }
+.set-sec h4 { margin: 0 0 2px; }
+.set-sec p { margin: 0; color: var(--muted); font-size: 12px; }
+dialog { max-height: 92vh; overflow: auto; }

@@ -1,6 +1,6 @@
 # Force Lab
 
-Browser-based force plate analysis for **reflexive eccentric drop catches** and the standard jump and strength tests. Drop in raw files and every trial is analysed automatically, with phases, metrics, comparisons and CSV export.
+Browser-based force plate analysis for **reflexive eccentric squats (drop landing)** and the standard jump and strength tests. Drop in raw files and every trial is analysed automatically, with phases, metrics, comparisons and CSV export.
 
 **Everything runs in your browser.** Files are never uploaded anywhere, which keeps participant data on the computer it is opened on.
 
@@ -8,7 +8,7 @@ Browser-based force plate analysis for **reflexive eccentric drop catches** and 
 
 | Code in file name | Test | Velocity method |
 |---|---|---|
-| `RES` | Reflexive eccentric drop catch (bodyweight or loaded) | Forward integration from quiet stance, with a reverse-integration check |
+| `RES` | Reflexive eccentric squat (bodyweight or loaded) | Forward integration from quiet stance, with a reverse-integration check |
 | `CMJ` | Countermovement jump | Forward integration (McMahon et al. 2018) |
 | `SJ` | Squat jump (flags countermovements) | Forward integration |
 | `DJ` | Drop jump | Reverse integration from final still second, then flight time, then box height (Hawkin 2025) |
@@ -36,17 +36,24 @@ If the file name has no test code, the test is detected from the force trace. Yo
 
 ## Methods (defaults)
 
-- **System weight:** mean of the quietest 1 s before the movement.
-- **Onset:** first sample outside weight ± 5 SD, then 30 ms earlier (Owen et al. 2014).
-- **Take-off and touchdown:** flight-noise mean + 5 SD, with 30 ms trimmed from each end of the flight (Lake et al. 2018).
-- **Velocity and displacement:** trapezoid integration of net force / mass (Moir 2008; Chavda et al. 2018).
+Every method below can be changed under **Settings** (top right), grouped by test. The Methods tab always describes the settings in use.
+
+- **System weight:** mean of the quietest 1 s before the movement (McMahon et al. 2018). Options: the window ending at the start of movement, or the first second of the file.
+- **Zero-offset correction (optional):** each plate's mean reading during a flight (30 ms trimmed each end) is subtracted from the whole trace. This corrects system mass and the free-fall acceleration for any plate zero error.
+- **Start of movement:** searched backward from the movement (the unweighting minimum for CMJ and reflexive squats, the propulsive peak for SJ) to the last sample inside system weight ± 5 SD, then 30 ms earlier (Owen et al. 2014). Velocity and displacement are zero there. The backward search is the default because sway between the weighing and the movement cannot trigger it early. The forward search (first sample outside the band after weighing) and thresholds as a % of system weight or a fixed force are options.
+- **Take-off and touchdown:** flight-noise mean + 5 SD, with 30 ms trimmed from each end of the flight (Lake et al. 2018). k, the trim and the minimum contact peak are adjustable.
+- **Velocity and displacement:** trapezoid integration of net force / mass (Chavda et al. 2018), or rectangle / forward Euler (Street et al. 2001).
+- **CMJ phases:** unweighting, braking, propulsion (McMahon et al. 2018), or unloading, yielding, braking, propulsion (Harry et al. 2020).
+- **Free-fall index:** peak downward velocity / √(2g × displacement), at the peak-velocity displacement and at total depth (Kruczek et al. 2026). It cannot exceed 1 while the athlete is on the plate, so a value above 1 flags a weighing, onset or drift error. In a reflexive squat it shows how close the drop came to free fall.
+- **Reflexive squat:** forward integration from quiet stance, with reverse integration from the final still second always run as a check (or the other way round). The stop is 90% of peak downward velocity removed. The lowest point is the first v ≥ 0 after the stop, or v ≥ −0.02 m/s if the centre of mass creeps, capped at 0.5 s after the stop. Trials where the feet stay on the plate are analysed and flagged.
+- **10/5 RSI:** flight time / contact time (Hawkin Dynamics) by default; jump height / contact time (Flanagan & Comyns 2008) is an option. Both are exported.
 - **Time to stabilisation:** force within ±5% of system weight for ≥ 1 s (Hawkin Dynamics).
 - **Asymmetry:** (R − L) / max(R, L) × 100 (VALD).
 - **Filtering:** off by default, as in Hawkin and VALD. An optional 2nd-order dual-pass Butterworth is available (Winter 2009).
 
 Metric names follow the Hawkin Dynamics metric database. The app's **Methods** tab lists every metric with its definition and source, plus the full reference list.
 
-### Drop catch phase model
+### Reflexive squat phase model
 
 | Phase | From → to | What it reflects |
 |---|---|---|
@@ -58,7 +65,7 @@ Metric names follow the Hawkin Dynamics metric database. The app's **Methods** t
 
 The braking phase is drawn to the 90% stop, because the v = 0 point drifts as the COM creeps into the catch. Hawkin's v = 0 landing phase is still reported. Phase names can be changed in Settings.
 
-A drop catch is a *deceleration eccentric* in Handford, Bright et al.'s eccentric framework: stop as quickly as possible with minimal displacement. The Catch map in Compare plots stopping distance against time to 90% stop, so you can see deceleration-style and dissipating-style catches.
+A reflexive squat is a *deceleration eccentric* in Handford, Bright et al.'s eccentric framework: stop as quickly as possible with minimal displacement. The Catch map in Compare plots stopping distance against time to 90% stop, so you can see deceleration-style and dissipating-style catches.
 
 ### Reflexive eccentric metrics
 
@@ -94,7 +101,7 @@ Metrics without a published source are derived from the same force, velocity and
 ## Validation
 
 ```
-python3 test/make_synthetic.py   # builds synthetic CMJ, drop catch, drop jump, IMTP with known answers
+python3 test/make_synthetic.py   # builds synthetic CMJ, reflexive squat, drop jump, IMTP with known answers
 node test/validate.js            # checks the engine against them
 ```
 
@@ -102,7 +109,7 @@ Every check is within 2% of the known value, except drop-jump RSI and drop heigh
 
 ## Demo
 
-Click **Load the demo session**, or open the page with `#demo` on the end of the address. That loads Leo's real pilot session (`demo/`): 25 Kistler trials, including drop catches at bodyweight and 20/40/60/80% body-mass load, CMJ, squat jumps and pogo hops.
+Click **Load the demo session**, or open the page with `#demo` on the end of the address. That loads Leo's real pilot session (`demo/`): 25 Kistler trials, including reflexive squats at bodyweight and 20/40/60/80% body-mass load, CMJ, squat jumps and pogo hops.
 
 ## Run it
 
