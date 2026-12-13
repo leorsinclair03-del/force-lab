@@ -361,13 +361,19 @@
       add(clean(Array.from(r.s, x => x * 100)), { label: 'Displacement', stroke: SERIES_COL.s, width: 1.6, dash: [2, 3], scale: 's', show: state.show.s, value: fv(1, 'cm') });
       add(clean(Array.from(r.F, (f, i) => f * r.v[i])), { label: 'Power', stroke: SERIES_COL.P, width: 1.3, scale: 'P', show: state.show.P, value: fv(0, 'W') });
     }
+    // invisible series whose hover readout is the phase under the cursor
+    add(new Array(n).fill(0), { label: 'Phase', scale: 'ph', stroke: 'transparent', width: 0, points: { show: false }, value: (u, v, si, i) => phaseAt(r, i) });
     const evIdx = Object.values(r.events || {}).filter(v => v != null);
     let x0 = 0, x1 = n / fs;
     if (evIdx.length) { const lo = Math.min(...evIdx), hi = Math.max(...evIdx, ...(r.phases || []).map(p => p.i1)); x0 = Math.max(0, lo / fs - 0.35); x1 = Math.min(n / fs, hi / fs + 0.3); }
+    if ((t.meta.type === 'RES' || t.meta.type === 'DL') && r.events.touchdown != null) {
+      const hold = (r.phases || []).find(p => p.key === 'hold'), onset = r.events.onset != null ? r.events.onset : r.events.touchdown;
+      x0 = Math.max(0, onset / fs - 0.2); x1 = Math.min(n / fs, (hold ? hold.i0 : (r.events.stable || r.events.touchdown + 0.6 * fs)) / fs + 0.35);
+    }
     chart = new uPlot({
       width: Math.max(320, wrap.clientWidth || 900), height: 440,
-      padding: [26, 8, 0, 0],
-      scales: { x: { time: false, min: x0, max: x1 }, y: {}, v: {}, s: {}, P: {} },
+      padding: [50, 8, 0, 0],
+      scales: { x: { time: false, min: x0, max: x1 }, y: {}, v: {}, s: {}, P: {}, ph: { range: [0, 1] } },
       axes: [
         Object.assign({}, axisBase, { label: 'Time (s)' }),
         Object.assign({}, axisBase, { scale: 'y', label: yUnitLabel(state.yUnit), size: 62 }),
@@ -384,43 +390,77 @@
     });
   }
   function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; }
+  // phase bands across the plot, with each phase named (and timed) in a strip along the top
+  // label inside a box if it fits; returns false when it does not
+  function labelInBox(c, txt, sub, x0, x1, y, col, px) {
+    const pad = 5 * px, room = x1 - x0 - 2 * pad;
+    c.font = '700 ' + (11.5 * px) + 'px ' + FONT;
+    const full = sub ? txt + '  ' + sub : txt;
+    const s = c.measureText(full).width <= room ? full : c.measureText(txt).width <= room ? txt : null;
+    if (!s) return false;
+    c.fillStyle = col; c.fillText(s, x0 + pad, y);
+    return true;
+  }
   function drawPhases(u, r, fs) {
     const c = u.ctx, { top, height, left, width } = u.bbox, px = devicePixelRatio;
+    const H = 20 * px, gap = 4 * px;
     c.save();
-    c.beginPath(); c.rect(left, top - 22 * px, width, height + 22 * px); c.clip();
-    if (r.weighWin) { const a = u.valToPos(r.weighWin.s / fs, 'x', true), b = u.valToPos(r.weighWin.e / fs, 'x', true); c.fillStyle = 'rgba(22,24,29,.04)'; c.fillRect(a, top, b - a, height); }
+    c.beginPath(); c.rect(left, top - H - gap - 22 * px, width, height + H + gap + 22 * px); c.clip();
+    if (r.weighWin) {
+      const a = u.valToPos(r.weighWin.s / fs, 'x', true), b = u.valToPos(r.weighWin.e / fs, 'x', true);
+      c.fillStyle = 'rgba(22,24,29,.05)'; c.fillRect(a, top, b - a, height);
+      c.fillStyle = '#e4e4e0'; c.fillRect(a, top - H - gap, b - a, H);
+      c.textBaseline = 'middle'; labelInBox(c, 'Weighing', '', Math.max(a, left), Math.min(b, left + width), top - gap - H / 2, '#3b3f47', px);
+    }
+    c.textBaseline = 'middle';
+    let lastOver = -1e9;
     ribbonSegments(r).forEach(s => {
       if (s.cls === 'gap') return;
-      const a = u.valToPos(s.i0 / fs, 'x', true), b = u.valToPos(s.i1 / fs, 'x', true);
-      c.fillStyle = hexA(PC[s.cls] || '#a3a8b3', s.cls === 'hold' ? 0.16 : 0.11); c.fillRect(a, top, Math.max(1, b - a), height);
-      c.fillStyle = PC[s.cls] || '#a3a8b3'; c.fillRect(a, top - 6 * px, Math.max(1, b - a), 6 * px);
+      const a = u.valToPos(s.i0 / fs, 'x', true), b = u.valToPos(s.i1 / fs, 'x', true), col = PC[s.cls] || '#a3a8b3';
+      c.fillStyle = hexA(col, s.cls === 'hold' ? 0.16 : 0.12); c.fillRect(a, top, Math.max(1, b - a), height);
+      c.fillStyle = col; c.fillRect(a, top - H - gap, Math.max(1, b - a), H);
+      c.fillStyle = '#ffffff'; c.fillRect(b - px * 0.5, top - H - gap, px, H);   // separator between phases
+      const ms = Math.round((s.i1 - s.i0) / fs * 1000) + ' ms';
+      if (!labelInBox(c, s.name, ms, Math.max(a, left), Math.min(b, left + width), top - gap - H / 2, LIGHT.has(s.cls) ? '#16181d' : '#ffffff', px) && b > left && a < left + width) {
+        // too narrow: name it in the row above the strip, in the phase colour, with a tick down to its box
+        c.font = '700 ' + (11.5 * px) + 'px ' + FONT;
+        const txt = s.name + ' ' + ms, w = c.measureText(txt).width, x = Math.max(a, lastOver + 8 * px), y = top - H - gap - 11 * px;
+        if (x + w <= left + width) {
+          c.fillStyle = s.cls === 'hold' || s.cls === 'freefall' || s.cls === 'flight' ? '#6b7079' : col; c.fillText(txt, x, y);
+          c.fillRect((a + b) / 2 - px / 2, y + 6 * px, px, 5 * px);
+          lastOver = x + w;
+        }
+      }
     });
-    // braking windows as a strip along the bottom
-    const brake = (r.phases || []).find(p => p.key === 'braking');
+    // braking windows (impact / reflex / voluntary) as a labelled strip along the bottom of the braking phase
+    const brake = (r.phases || []).find(p => p.key === 'braking'), WH = 16 * px;
     (r.windows || []).forEach(w => {
       const i1 = brake ? Math.min(w.i1, Math.max(brake.i1, w.i0)) : w.i1; if (i1 <= w.i0) return;
       const a = u.valToPos(w.i0 / fs, 'x', true), b = u.valToPos(i1 / fs, 'x', true);
-      c.fillStyle = PC[w.key]; c.fillRect(a, top + height - 7 * px, Math.max(1, b - a), 7 * px);
+      c.fillStyle = PC[w.key]; c.fillRect(a, top + height - WH, Math.max(1, b - a), WH);
+      labelInBox(c, { impact: 'Impact', reflex: 'Reflex', voluntary: 'Voluntary' }[w.key], '', a, b, top + height - WH / 2, w.key === 'voluntary' ? '#16181d' : '#ffffff', px);
     });
     c.restore();
   }
+  // system weight reference line only: the phases now carry the labels
   function drawEvents(u, r, fs, k) {
-    const c = u.ctx, { top, height, left, width } = u.bbox, px = devicePixelRatio;
+    const c = u.ctx, { left, width } = u.bbox, px = devicePixelRatio;
+    if (!r.SW) return;
     c.save();
-    if (r.SW) { const yp = u.valToPos(r.SW * k, 'y', true); c.setLineDash([3 * px, 4 * px]); c.strokeStyle = '#9a9ea6'; c.lineWidth = px; c.beginPath(); c.moveTo(left, yp); c.lineTo(left + width, yp); c.stroke(); }
-    c.font = '600 ' + (11 * px) + 'px ' + FONT; c.textBaseline = 'bottom';
-    let last = -1e9;
-    Object.entries(r.events || {}).filter(([n, i]) => i != null && MAJOR_EVENTS.has(n)).sort((a, b) => a[1] - b[1]).forEach(([name, idx]) => {
-      const xp = u.valToPos(idx / fs, 'x', true);
-      if (xp < left || xp > left + width) return;
-      c.setLineDash([3 * px, 3 * px]); c.strokeStyle = name === 'onset' ? '#16181d' : 'rgba(22,24,29,.35)'; c.lineWidth = px;
-      c.beginPath(); c.moveTo(xp, top); c.lineTo(xp, top + height); c.stroke();
-      const txt = EVENT_NAMES[name] || name, w = c.measureText(txt).width;
-      if (xp - last > w + 8 * px) {
-        c.fillStyle = '#16181d'; c.fillText(txt, xp + 3 * px, top - 9 * px); last = xp + w;
-      }
-    });
+    const yp = u.valToPos(r.SW * k, 'y', true);
+    c.setLineDash([3 * px, 4 * px]); c.strokeStyle = '#9a9ea6'; c.lineWidth = px;
+    c.beginPath(); c.moveTo(left, yp); c.lineTo(left + width, yp); c.stroke();
+    c.setLineDash([]); c.font = '600 ' + (11 * px) + 'px ' + FONT; c.fillStyle = '#6b7079'; c.textBaseline = 'bottom';
+    c.fillText('System weight', left + width - c.measureText('System weight').width - 6 * px, yp - 3 * px);
     c.restore();
+  }
+  // phase name at a sample, for the hover readout
+  function phaseAt(r, i) {
+    if (i == null) return '–';
+    const s = ribbonSegments(r).find(x => i >= x.i0 && i < x.i1);
+    if (s && s.name) return s.name;
+    if (r.weighWin && i >= r.weighWin.s && i < r.weighWin.e) return 'Weighing';
+    return '–';
   }
 
   /* ---------------- insight panels ---------------- */
