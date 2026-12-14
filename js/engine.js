@@ -171,7 +171,7 @@
   /* ------------------------------------------------------------------ */
 
   const TEST_KEYS = [
-    { type: 'RES', re: /^(res|re|reflex|reflexive|rec|catch|dropcatch|drc)$/i },
+    { type: 'RES', re: /^(res|re|reflex|reflexive|rec|catch|dropcatch|drc|drop)$/i },
     { type: 'CMJ', re: /^(cmj|cmja|cmjas|countermovement)$/i },
     { type: 'SJ', re: /^(sj|squatjump)$/i },
     { type: 'DJ', re: /^(dj|dropjump|rsi)$/i },
@@ -189,9 +189,11 @@
     if (tok.length && /^\d{1,2}$/.test(tok[tok.length - 1]) && tok.length - 1 !== testTok) trial = parseInt(tok[tok.length - 1], 10);
     const athlete = testTok > 0 ? tok.slice(0, testTok).join(' ') : (tok[0] || 'Athlete');
     const condTok = tok.filter((t, i) => i > Math.max(testTok, 0) && !(trial !== null && i === tok.length - 1));
-    const condition = condTok.join(' ') || (type ? 'Standard' : '');
+    let condition = condTok.join(' ') || (type ? 'Standard' : '');
     let loadPct = null;
     for (const t of condTok) { if (/^bw$/i.test(t)) loadPct = 0; else if (/^\d+(\.\d+)?%?$/.test(t)) loadPct = parseFloat(t); }
+    // a reflexive squat with no condition in the name (e.g. Leo_DROP_2) is a bodyweight trial
+    if (type === 'RES' && !condTok.length) { condition = 'BW'; loadPct = 0; }
     return { base, athlete, type, condition, trial, loadPct };
   }
 

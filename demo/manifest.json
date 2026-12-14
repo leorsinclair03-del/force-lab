@@ -1,10 +1,15 @@
 {
- "title": "Leo Sinclair pilot session",
- "note": "Real Kistler BioWare exports from a pilot session on 11 Dec 2026 (2 plates, 1000 Hz): reflexive eccentric squats at bodyweight and 20/40/60/80% body-mass load, plus CMJ, squat jumps and pogo hops.",
+ "title": "Pilot sessions: Leo and Mya",
+ "note": "Real Kistler BioWare exports (2 plates, 1000 Hz). Leo, 11 Dec 2026: reflexive eccentric squats at bodyweight and 20/40/60/80% body-mass load, plus CMJ, squat jumps and pogo hops. Leo and Mya, 14 Dec 2026: reflexive squats at bodyweight and with load (Mya at 20/40/60%).",
  "files": [
   "Leo_CMJ_1.txt",
   "Leo_CMJ_2.txt",
   "Leo_CMJ_3.txt",
+  "Leo_DROP_2.txt",
+  "Leo_DROP_20_1.txt",
+  "Leo_DROP_20_2.txt",
+  "Leo_DROP_20_3.txt",
+  "Leo_DROP_3.txt",
   "Leo_HOP_1.txt",
   "Leo_HOP_2.txt",
   "Leo_HOP_3.txt",
@@ -26,6 +31,16 @@
   "Leo_RES_BW_DROP_3.txt",
   "Leo_SJ_1.txt",
   "Leo_SJ_2.txt",
-  "Leo_SJ_3.txt"
+  "Leo_SJ_3.txt",
+  "Mya_DROP_2.txt",
+  "Mya_DROP_20_1.txt",
+  "Mya_DROP_20_2.txt",
+  "Mya_DROP_20_3.txt",
+  "Mya_DROP_3.txt",
+  "Mya_DROP_40_1.txt",
+  "Mya_DROP_40_2.txt",
+  "Mya_DROP_40_3.txt",
+  "Mya_DROP_60_1.txt",
+  "Mya_DROP_60_2.txt"
  ]
 }

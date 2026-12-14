@@ -109,7 +109,7 @@ Every check is within 2% of the known value, except drop-jump RSI and drop heigh
 
 ## Demo
 
-Click **Load the demo session**, or open the page with `#demo` on the end of the address. That loads Leo's real pilot session (`demo/`): 25 Kistler trials, including reflexive squats at bodyweight and 20/40/60/80% body-mass load, CMJ, squat jumps and pogo hops.
+Click **Load the demo session**, or open the page with `#demo` on the end of the address. That loads the real pilot data in `demo/`: 40 Kistler trials. Leo's 11 Dec session has reflexive squats at bodyweight and 20/40/60/80% body-mass load, plus CMJ, squat jumps and pogo hops. Leo's and Mya's 14 Dec session has reflexive squats at bodyweight and with load.
 
 ## Run it
 

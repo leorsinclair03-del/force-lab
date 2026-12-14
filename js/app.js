@@ -150,10 +150,22 @@
     });
   }
   const condLoad = m => m.loadPct != null ? m.loadPct : 1e6;
+  // recording session (date) from the file header, e.g. BioWare "Dec 14, 2026  11:34:52"
+  function sessionOf(t) {
+    if (t._sess) return t._sess;
+    const d = new Date(String(t.rec.date || '').replace(/\s+/g, ' '));
+    t._sess = isNaN(d) ? { key: '', label: '' } : { key: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'), label: d.getDate() + ' ' + d.toLocaleString('en-GB', { month: 'short' }) };
+    return t._sess;
+  }
+  // a session label is only needed when the same athlete did the same test on more than one day
+  const multiSession = t => state.trials.some(x => x.meta.athlete === t.meta.athlete && x.meta.type === t.meta.type && sessionOf(x).key !== sessionOf(t).key);
+  const multiAthlete = () => new Set(state.trials.map(t => t.meta.athlete)).size > 1;
+  const condLabel = t => (t.meta.condition || '—') + (multiSession(t) && sessionOf(t).label ? ' · ' + sessionOf(t).label : '');
+  const groupName = t => t.meta.athlete + ' · ' + condLabel(t);
   function sortTrials() {
     state.trials.sort((a, b) => {
       const A = a.meta, B = b.meta;
-      return A.athlete.localeCompare(B.athlete) || TYPES.indexOf(A.type) - TYPES.indexOf(B.type) || condLoad(A) - condLoad(B) || A.condition.localeCompare(B.condition) || (A.trial || 0) - (B.trial || 0);
+      return A.athlete.localeCompare(B.athlete) || TYPES.indexOf(A.type) - TYPES.indexOf(B.type) || sessionOf(a).key.localeCompare(sessionOf(b).key) || condLoad(A) - condLoad(B) || A.condition.localeCompare(B.condition) || (A.trial || 0) - (B.trial || 0);
     });
   }
   function afterLoad() { sortTrials(); analyseAll(); renderAll(); }
@@ -190,12 +202,12 @@
   }
   const cur = () => state.trials.find(t => t.id === state.current);
   const ok = t => t.result && !t.result.error;
-  const condKey = t => t.meta.athlete + '|' + t.meta.type + '|' + t.meta.condition;
+  const condKey = t => t.meta.type + '|' + groupName(t);
   function siblings(t) { return state.trials.filter(x => x.include && ok(x) && condKey(x) === condKey(t)); }
   function loadOf(t) { const M = t.result && t.result.metrics; if (M && M.externalLoadPct != null) return M.externalLoadPct; return t.meta.loadPct != null ? t.meta.loadPct : null; }
   function conditionOrder(trials) {
     const m = new Map();
-    trials.forEach(t => { const k = t.meta.athlete + ' · ' + (t.meta.condition || '—'); if (!m.has(k)) m.set(k, []); m.get(k).push(t); });
+    trials.forEach(t => { const k = groupName(t); if (!m.has(k)) m.set(k, []); m.get(k).push(t); });
     const keys = [...m.keys()].sort((a, b) => {
       const la = mean(m.get(a).map(loadOf)), lb = mean(m.get(b).map(loadOf));
       return (la == null ? 1e6 : la) - (lb == null ? 1e6 : lb) || a.localeCompare(b);
@@ -227,11 +239,11 @@
     });
     const list = $('#trialList'); list.innerHTML = '';
     const groups = new Map();
-    state.trials.forEach(t => { const k = t.meta.athlete + '|' + t.meta.type + '|' + t.meta.condition; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); });
+    state.trials.forEach(t => { const k = t.meta.type + '|' + groupName(t); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); });
     groups.forEach(ts => {
       const m = ts[0].meta, key = (E.HEADLINE[m.type] || E.HEADLINE.Other)[0];
       const g = el('div', { class: 'tgroup' });
-      g.innerHTML = '<h5><span><span class="badge">' + esc(m.type) + '</span>' + esc(m.condition || 'Trials') + '</span></h5>';
+      g.innerHTML = '<h5><span><span class="badge">' + esc(m.type) + '</span>' + esc((multiAthlete() ? m.athlete + ' · ' : '') + condLabel(ts[0])) + '</span></h5>';
       const rows = el('div', { class: 'trows' });
       ts.forEach(t => {
         const r = t.result || {};
@@ -666,7 +678,7 @@
     renderSummary(trials, order);
   }
   function colourFor(t, order) {
-    if (state.cmp.colour === 'condition') return order.colour(t.meta.athlete + ' · ' + (t.meta.condition || '—'));
+    if (state.cmp.colour === 'condition') return order.colour(groupName(t));
     const keys = [...new Set(state.trials.map(x => state.cmp.colour === 'trial' ? x.meta.base : x.meta.athlete))];
     return RAMP[keys.indexOf(state.cmp.colour === 'trial' ? t.meta.base : t.meta.athlete) % RAMP.length];
   }
@@ -699,7 +711,7 @@
     if (!k || !trials.length) return;
     const hasLoad = trials.some(t => loadOf(t) != null);
     const xOf = t => hasLoad ? loadOf(t) : t.result.metrics.systemMass;
-    const pts = trials.map(t => ({ t, x: xOf(t), y: num(k, t.result.metrics[k]), g: t.meta.athlete + ' · ' + (t.meta.condition || '—') })).filter(p => p.x != null && p.y != null && isFinite(p.y));
+    const pts = trials.map(t => ({ t, x: xOf(t), y: num(k, t.result.metrics[k]), g: groupName(t) })).filter(p => p.x != null && p.y != null && isFinite(p.y));
     if (pts.length < 2) { box.innerHTML = '<p>Needs at least two trials with this metric' + (hasLoad ? '' : '. Enter body mass or put the load in the file name') + '.</p>'; return; }
     const f = svgFrame(560, 300, { l: 56, r: 16, t: 16, b: 42 });
     const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
@@ -724,7 +736,7 @@
 
   function drawCatchMap(trials, order) {
     const box = $('#catchMap'); box.innerHTML = '';
-    const pts = trials.map(t => ({ t, x: num('stoppingDistance', t.result.metrics.stoppingDistance), y: num('timeTo90Stop', t.result.metrics.timeTo90Stop), g: t.meta.athlete + ' · ' + (t.meta.condition || '—') })).filter(p => p.x != null && p.y != null);
+    const pts = trials.map(t => ({ t, x: num('stoppingDistance', t.result.metrics.stoppingDistance), y: num('timeTo90Stop', t.result.metrics.timeTo90Stop), g: groupName(t) })).filter(p => p.x != null && p.y != null);
     if (pts.length < 2) { box.innerHTML = '<p>Needs at least two catches.</p>'; return; }
     const f = svgFrame(560, 300, { l: 52, r: 16, t: 22, b: 42 });
     const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
@@ -769,7 +781,8 @@
       const ts = order.groups.get(g);
       h += '<tr><td class="l"><i class="swatch" style="background:' + order.colour(g) + '"></i>' + esc(g) + '</td><td>' + ts.length + '</td>' + keys.map(k => {
         const st = stats(ts.map(t => num(k, t.result.metrics[k]))); if (!st) return '<td>–</td>';
-        return '<td>' + fmtN(st.m, dp(k)) + (st.s != null ? ' <span class="hint">± ' + fmtN(st.s, dp(k)) + (st.cv != null ? ' (' + st.cv.toFixed(1) + '%)' : '') + '</span>' : '') + '</td>';
+        const cv = st.cv != null && Math.abs(st.m) >= 0.5 * Math.pow(10, -dp(k)) ? st.cv : null;   // no CV for a mean that rounds to 0
+        return '<td>' + fmtN(st.m, dp(k)) + (st.s != null ? ' <span class="hint">± ' + fmtN(st.s, dp(k)) + (cv != null ? ' (' + cv.toFixed(1) + '%)' : '') + '</span>' : '') + '</td>';
       }).join('') + '</tr>';
     });
     box.innerHTML = h + '</table></div><p class="hint">CV% = SD / mean × 100 across trials. A change between conditions or sessions needs to be bigger than this trial-to-trial noise to mean much.</p>';
