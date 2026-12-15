@@ -74,7 +74,7 @@
     trials: [], athletes: {}, current: null, tab: 'trial', yUnit: 'N',
     show: { F: true, L: false, R: false, v: true, s: false, P: false },
     settings: loadSettings(), picking: false,
-    cmp: { type: null, align: 'touchdown', unit: 'BW', colour: 'condition', mean: true, metric: null },
+    cmp: { type: null, align: 'touchdown', unit: 'BW', colour: 'condition', mean: true, metric: null, mode: 'condition', sel: [], ref: null, band: 'all', session: 'all', refAthlete: null, rel: false },
     tbl: { type: null, all: false }
   };
   let chart = null, cmpChart = null, idSeq = 1;
@@ -205,15 +205,14 @@
   const condKey = t => t.meta.type + '|' + groupName(t);
   function siblings(t) { return state.trials.filter(x => x.include && ok(x) && condKey(x) === condKey(t)); }
   function loadOf(t) { const M = t.result && t.result.metrics; if (M && M.externalLoadPct != null) return M.externalLoadPct; return t.meta.loadPct != null ? t.meta.loadPct : null; }
-  function conditionOrder(trials) {
+  // group trials by keyOf, order groups by sortVal (then name), colour by position or by colourOf
+  function makeOrder(trials, keyOf, sortVal, colourOf) {
     const m = new Map();
-    trials.forEach(t => { const k = groupName(t); if (!m.has(k)) m.set(k, []); m.get(k).push(t); });
-    const keys = [...m.keys()].sort((a, b) => {
-      const la = mean(m.get(a).map(loadOf)), lb = mean(m.get(b).map(loadOf));
-      return (la == null ? 1e6 : la) - (lb == null ? 1e6 : lb) || a.localeCompare(b);
-    });
-    return { groups: m, keys, colour: k => RAMP[Math.max(0, keys.indexOf(k)) % RAMP.length] };
+    trials.forEach(t => { const k = keyOf(t); if (!m.has(k)) m.set(k, []); m.get(k).push(t); });
+    const keys = [...m.keys()].sort((a, b) => { const va = sortVal(m.get(a)), vb = sortVal(m.get(b)); return (va == null ? 1e6 : va) - (vb == null ? 1e6 : vb) || a.localeCompare(b); });
+    return { groups: m, keys, keyOf, colour: colourOf || (k => RAMP[Math.max(0, keys.indexOf(k)) % RAMP.length]) };
   }
+  function conditionOrder(trials) { return makeOrder(trials, groupName, ts => mean(ts.map(loadOf))); }
   function mean(a) { const v = a.filter(x => x != null && isFinite(x)); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; }
   function median(a) { const v = a.filter(x => x != null && isFinite(x)).sort((x, y) => x - y); return v.length ? v[Math.floor(v.length / 2)] : null; }
   function stats(vals) {
@@ -253,7 +252,7 @@
         row.innerHTML = '<input type="checkbox" ' + (t.include ? 'checked' : '') + ' title="Include in Compare and Results" aria-label="Include ' + esc(t.meta.base) + '"><span class="nm">' + (t.meta.trial != null ? 'Trial ' + t.meta.trial : esc(t.meta.base)) + st + '</span><span class="kv">' + kv + '</span><button class="x" title="Remove" aria-label="Remove">×</button>';
         row.addEventListener('click', e => { if (e.target.closest('input,button')) return; state.current = t.id; setTab('trial'); renderSide(); });
         row.querySelector('input').addEventListener('change', e => { t.include = e.target.checked; renderSide(); if (state.tab !== 'trial') setTab(state.tab); else renderTrial(); });
-        row.querySelector('.x').addEventListener('click', () => { state.trials = state.trials.filter(x => x !== t); if (state.current === t.id) state.current = state.trials[0] ? state.trials[0].id : null; analyseAll(); renderAll(); });
+        row.querySelector('.x').addEventListener('click', () => { state.trials = state.trials.filter(x => x !== t); state.cmp.sel = state.cmp.sel.filter(id => id !== t.id); if (state.current === t.id) state.current = state.trials[0] ? state.trials[0].id : null; analyseAll(); renderAll(); });
         rows.appendChild(row);
       });
       g.appendChild(rows);
@@ -654,49 +653,118 @@
   /* ---------------- compare ---------------- */
   const includedOf = type => state.trials.filter(t => t.include && t.meta.type === type && ok(t));
   const presentTypes = () => TYPES.filter(ty => state.trials.some(t => t.meta.type === ty));
+  const ATH_COL = ['#16181d', '#e5484d', '#3e63dd', '#12a594', '#f76b15', '#7b61ff', '#c2298a', '#b08800'];
+  const TRIAL_COL = ['#16181d', '#e5484d', '#3e63dd', '#12a594', '#f76b15', '#7b61ff', '#c2298a', '#b08800', '#0b7285', '#5c940d', '#ffb224', '#9a9ea6'];
+  const athleteColour = name => ATH_COL[Math.max(0, [...new Set(state.trials.map(t => t.meta.athlete))].sort().indexOf(name)) % ATH_COL.length];
+  // load band to the nearest 20% of body mass, using the measured load (BW, 20, 40, 60, 80…)
+  const bandOf = t => { const l = loadOf(t); return l == null ? null : Math.max(0, Math.round(l / 20) * 20); };
+  const bandLabel = b => +b === 0 ? 'Bodyweight' : '~' + b + '% BM';
+  const modeIs = m => state.cmp.mode === m;
+
+  function compareSet() {
+    const type = state.cmp.type, all = type ? includedOf(type) : [];
+    if (modeIs('trials')) {
+      const ts = state.cmp.sel.filter(id => state.trials.some(t => t.id === id)).map(id => state.trials.find(t => t.id === id)).filter(t => t.meta.type === type && ok(t));
+      const ids = ts.map(t => t.meta.base);
+      return { trials: ts, order: makeOrder(ts, t => t.meta.base, g => ids.indexOf(g[0].meta.base), k => TRIAL_COL[Math.max(0, ids.indexOf(k)) % TRIAL_COL.length]) };
+    }
+    if (modeIs('athletes')) {
+      let ts = all;
+      if (state.cmp.session !== 'all') ts = ts.filter(t => sessionOf(t).key === state.cmp.session);
+      const loadTrials = ts;
+      if (state.cmp.band !== 'all') ts = ts.filter(t => bandOf(t) === +state.cmp.band);
+      return { trials: ts, loadTrials, order: makeOrder(ts, t => t.meta.athlete, () => 0, athleteColour) };
+    }
+    return { trials: all, order: conditionOrder(all) };
+  }
+
   function renderCompare() {
     const types = presentTypes();
     if (!state.cmp.type || !types.includes(state.cmp.type)) state.cmp.type = types[0] || null;
     $('#cmpType').innerHTML = types.map(x => '<option' + (x === state.cmp.type ? ' selected' : '') + '>' + x + '</option>').join('');
-    const trials = state.cmp.type ? includedOf(state.cmp.type) : [];
+    document.querySelectorAll('#cmpMode button').forEach(b => { const on = b.dataset.mode === state.cmp.mode; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    document.querySelectorAll('#tab-compare [data-modes]').forEach(n => { n.hidden = !n.dataset.modes.split(' ').includes(state.cmp.mode); });
+    const ofType = state.cmp.type ? includedOf(state.cmp.type) : [];
+    // between-athlete filters
+    const bands = [...new Set(ofType.map(bandOf).filter(b => b != null))].sort((x, y) => x - y);
+    if (state.cmp.band !== 'all' && !bands.includes(+state.cmp.band)) state.cmp.band = bands.includes(0) ? 0 : 'all';
+    $('#cmpBand').innerHTML = '<option value="all">All loads</option>' + bands.map(b => '<option value="' + b + '"' + (String(b) === String(state.cmp.band) ? ' selected' : '') + '>' + bandLabel(b) + '</option>').join('');
+    const sess = [...new Map(ofType.map(t => [sessionOf(t).key, sessionOf(t).label])).entries()].filter(e => e[0]).sort();
+    if (state.cmp.session !== 'all' && !sess.some(e => e[0] === state.cmp.session)) state.cmp.session = 'all';
+    $('#cmpSession').innerHTML = '<option value="all">All sessions</option>' + sess.map(([k, l]) => '<option value="' + k + '"' + (k === state.cmp.session ? ' selected' : '') + '>' + esc(l) + '</option>').join('');
+    if (modeIs('trials')) renderPicker();
+    const set = compareSet(), trials = set.trials, order = set.order;
     const evs = new Set(); trials.forEach(t => Object.keys(t.result.events).forEach(e => evs.add(e)));
     const pref = ['touchdown', 'contact', 'onset', 'takeoff', 'peakForce'];
     const evList = pref.filter(e => evs.has(e)).concat([...evs].filter(e => !pref.includes(e)));
     if (!evList.includes(state.cmp.align)) state.cmp.align = evList[0] || 'onset';
     $('#cmpAlign').innerHTML = evList.map(e => '<option value="' + e + '"' + (e === state.cmp.align ? ' selected' : '') + '>' + (EVENT_NAMES[e] || e) + '</option>').join('');
-    $('#cmpUnit').value = state.cmp.unit; $('#cmpColour').value = state.cmp.colour; $('#cmpMean').checked = state.cmp.mean;
-    const keys = new Set(); trials.forEach(t => Object.keys(t.result.metrics).forEach(k => { if (isFinite(t.result.metrics[k])) keys.add(k); }));
+    $('#cmpUnit').value = state.cmp.unit; $('#cmpColour').value = state.cmp.colour; $('#cmpMean').checked = state.cmp.mean; $('#cmpRel').checked = state.cmp.rel;
+    const keys = new Set(); (set.loadTrials || trials).forEach(t => Object.keys(t.result.metrics).forEach(k => { if (isFinite(t.result.metrics[k])) keys.add(k); }));
     const head = (E.HEADLINE[state.cmp.type] || []).filter(k => keys.has(k));
     if (!state.cmp.metric || !keys.has(state.cmp.metric)) state.cmp.metric = head[0] || [...keys][0];
     $('#cmpMetric').innerHTML = [...head, ...[...keys].filter(k => !head.includes(k)).sort((a, b) => label(a).localeCompare(label(b)))].map(k => '<option value="' + k + '"' + (k === state.cmp.metric ? ' selected' : '') + '>' + esc(label(k)) + (unit(k) ? ' (' + esc(unit(k)) + ')' : '') + '</option>').join('');
-    const order = conditionOrder(trials);
     drawCompareChart(trials, order);
-    drawLoadResponse(trials, order);
+    drawLoadResponse(set.loadTrials || trials, order);
     const catchy = state.cmp.type === 'RES' || state.cmp.type === 'DL';
     $('#catchMapPanel').hidden = !catchy; $('#sigPanel').hidden = !catchy;
+    $('#sigTitle').textContent = 'Braking signature by ' + (modeIs('trials') ? 'trial' : modeIs('athletes') ? 'athlete' : 'condition');
     if (catchy) { drawCatchMap(trials, order); drawSigBars(trials, order); }
-    renderSummary(trials, order);
+    const title = $('#cmpSumTitle');
+    if (modeIs('trials')) { title.innerHTML = 'Trial by trial <span class="hint">Δ = difference from the reference trial</span>'; renderTrialDiff(trials, order); }
+    else if (modeIs('athletes')) { title.innerHTML = 'Between athletes <span class="hint">mean ± SD (CV%) at ' + esc(state.cmp.band === 'all' ? 'all loads' : bandLabel(state.cmp.band)) + (state.cmp.session === 'all' ? '' : ', ' + esc(sessionLabelOf(state.cmp.session))) + '</span>'; renderAthleteTable(trials, order); }
+    else { title.innerHTML = 'Condition summary <span class="hint">mean ± SD (CV%)</span>'; renderSummary(trials, order); }
+  }
+  const sessionLabelOf = key => { const t = state.trials.find(x => sessionOf(x).key === key); return t ? sessionOf(t).label : key; };
+
+  // trial picker for "Pick trials": chips grouped by athlete · condition (· session)
+  function renderPicker() {
+    const box = $('#cmpPicker');
+    const ts = state.trials.filter(t => t.meta.type === state.cmp.type && ok(t));
+    if (!ts.length) { box.innerHTML = '<p class="hint">No trials of this test.</p>'; return; }
+    const groups = new Map(); ts.forEach(t => { const k = groupName(t); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); });
+    const sel = new Set(state.cmp.sel);
+    box.innerHTML = [...groups.entries()].map(([g, list]) => {
+      const allOn = list.every(t => sel.has(t.id));
+      return '<div class="pick-row"><button class="pick-group' + (allOn ? ' on' : '') + '" data-group="' + esc(g) + '">' + esc(g) + '</button><span class="pick-chips">' +
+        list.map(t => '<button class="chipbtn' + (sel.has(t.id) ? ' on' : '') + '" data-id="' + t.id + '" title="' + esc(t.meta.base) + '">' + (t.meta.trial != null ? 'T' + t.meta.trial : esc(t.meta.base)) + (state.cmp.ref === t.id && sel.has(t.id) ? ' ★' : '') + '</button>').join('') + '</span></div>';
+    }).join('');
+    box.querySelectorAll('.chipbtn').forEach(b => b.addEventListener('click', () => toggleSel(+b.dataset.id)));
+    box.querySelectorAll('.pick-group').forEach(b => b.addEventListener('click', () => {
+      const list = groups.get(b.dataset.group), allOn = list.every(t => state.cmp.sel.includes(t.id));
+      if (allOn) state.cmp.sel = state.cmp.sel.filter(id => !list.some(t => t.id === id));
+      else list.forEach(t => { if (!state.cmp.sel.includes(t.id)) state.cmp.sel.push(t.id); });
+      renderCompare();
+    }));
+  }
+  function toggleSel(id) {
+    const i = state.cmp.sel.indexOf(id);
+    if (i >= 0) state.cmp.sel.splice(i, 1); else state.cmp.sel.push(id);
+    if (!state.cmp.sel.includes(state.cmp.ref)) state.cmp.ref = state.cmp.sel[0] || null;
+    renderCompare();
   }
   function colourFor(t, order) {
+    if (!modeIs('condition')) return order.colour(order.keyOf(t));
     if (state.cmp.colour === 'condition') return order.colour(groupName(t));
-    const keys = [...new Set(state.trials.map(x => state.cmp.colour === 'trial' ? x.meta.base : x.meta.athlete))];
-    return RAMP[keys.indexOf(state.cmp.colour === 'trial' ? t.meta.base : t.meta.athlete) % RAMP.length];
+    if (state.cmp.colour === 'athlete') return athleteColour(t.meta.athlete);
+    const keys = state.trials.map(x => x.meta.base);
+    return RAMP[keys.indexOf(t.meta.base) % RAMP.length];
   }
   function drawCompareChart(trials, order) {
     const wrap = $('#cmpChart');
     if (cmpChart) { cmpChart.destroy(); cmpChart = null; }
     wrap.innerHTML = '';
-    if (!trials.length) { wrap.innerHTML = '<p class="hint">No included, analysed trials of this type yet.</p>'; return; }
+    if (!trials.length) { wrap.innerHTML = '<p class="hint">' + (modeIs('trials') ? 'Pick trials above to compare them.' : 'No included, analysed trials of this type' + (modeIs('athletes') ? ' at this load and session' : '') + ' yet.') + '</p>'; return; }
     const fs = trials[0].rec.fs, pre = 0.4, post = state.cmp.type === 'IMTP' ? 1.5 : state.cmp.type === 'RJ' ? 4 : 1.0;
     const x = Array.from({ length: Math.round((pre + post) * fs) }, (_, i) => -pre + i / fs);
     const sample = t => { const r = t.result, e = r.events[state.cmp.align]; if (e == null) return null; const k = yScaleFactor(r, state.cmp.unit); return x.map(xx => { const i = e + Math.round(xx * t.rec.fs); return i >= 0 && i < r.F.length ? r.F[i] * k : null; }); };
     const data = [x], series = [{ label: 'Time' }];
-    if (state.cmp.mean && state.cmp.colour === 'condition') {
+    if (state.cmp.mean && !modeIs('trials') && (modeIs('athletes') || state.cmp.colour === 'condition')) {
       order.keys.forEach(k => {
         const arrs = order.groups.get(k).map(sample).filter(Boolean); if (!arrs.length) return;
         data.push(x.map((_, i) => mean(arrs.map(a => a[i])))); series.push({ label: k + ' (n=' + arrs.length + ')', stroke: order.colour(k), width: 2.4 });
       });
-    } else trials.forEach(t => { const a = sample(t); if (!a) return; data.push(a); series.push({ label: t.meta.base, stroke: colourFor(t, order), width: 1.5 }); });
+    } else trials.forEach(t => { const a = sample(t); if (!a) return; data.push(a); series.push({ label: t.meta.base + (modeIs('trials') && state.cmp.ref === t.id ? ' (ref)' : ''), stroke: colourFor(t, order), width: modeIs('trials') ? 2 : 1.5 }); });
     const yun = state.cmp.unit === 'BW' ? '× system weight' : state.cmp.unit === 'NKG' ? 'N/kg body mass' : 'N';
     cmpChart = new uPlot({
       width: Math.max(320, wrap.clientWidth || 900), height: 400, scales: { x: { time: false } },
@@ -708,35 +776,50 @@
 
   function drawLoadResponse(trials, order) {
     const box = $('#cmpLoad'), k = state.cmp.metric; box.innerHTML = '';
-    if (!k || !trials.length) return;
+    if (!k || !trials.length) { box.innerHTML = '<p>' + (modeIs('trials') ? 'Pick trials above.' : 'No trials.') + '</p>'; return; }
     const hasLoad = trials.some(t => loadOf(t) != null);
     const xOf = t => hasLoad ? loadOf(t) : t.result.metrics.systemMass;
-    const pts = trials.map(t => ({ t, x: xOf(t), y: num(k, t.result.metrics[k]), g: groupName(t) })).filter(p => p.x != null && p.y != null && isFinite(p.y));
-    if (pts.length < 2) { box.innerHTML = '<p>Needs at least two trials with this metric' + (hasLoad ? '' : '. Enter body mass or put the load in the file name') + '.</p>'; return; }
+    // groups: condition (condition mode), athlete × load band (athletes mode), trial (trials mode); lines join one athlete (and session)
+    const gOf = modeIs('athletes') ? (t => t.meta.athlete + '|' + bandOf(t)) : modeIs('trials') ? (t => t.meta.base) : groupName;
+    const lineOf = modeIs('athletes') ? (t => t.meta.athlete) : modeIs('trials') ? (t => t.meta.base) : (t => t.meta.athlete + '|' + sessionOf(t).key);
+    const colOf = t => modeIs('condition') ? order.colour(groupName(t)) : modeIs('athletes') ? athleteColour(t.meta.athlete) : order.colour(order.keyOf(t));
+    // optional: express each value as % of that athlete's (and session's) bodyweight mean
+    const rel = state.cmp.rel && !modeIs('trials');
+    const bwRef = {};
+    if (rel) trials.forEach(t => { if (bandOf(t) === 0) { const key = lineOf(t); (bwRef[key] = bwRef[key] || []).push(num(k, t.result.metrics[k])); } });
+    const yOf = t => { const v = num(k, t.result.metrics[k]); if (v == null || !isFinite(v)) return null; if (!rel) return v; const m = mean(bwRef[lineOf(t)] || []); return m ? 100 * v / m : null; };
+    const pts = trials.map(t => ({ t, x: xOf(t), y: yOf(t), g: gOf(t), line: lineOf(t), col: colOf(t) })).filter(p => p.x != null && p.y != null && isFinite(p.y));
+    if (pts.length < 2) { box.innerHTML = '<p>Needs at least two trials with this metric' + (rel ? ', and bodyweight trials for each athlete' : '') + (hasLoad ? '' : '. Enter body mass or put the load in the file name') + '.</p>'; return; }
     const f = svgFrame(560, 300, { l: 56, r: 16, t: 16, b: 42 });
     const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
     let xLo = Math.min(...xs), xHi = Math.max(...xs), yLo = Math.min(...ys), yHi = Math.max(...ys);
-    const xp = (xHi - xLo) * 0.08 || 5, yp = (yHi - yLo) * 0.15 || Math.abs(yHi) * 0.1 || 1; xLo -= xp; xHi += xp; yLo -= yp; yHi += yp;
-    const X = v => sx(f, v, xLo, xHi), Y = v => sy(f, v, yLo, yHi);
+    if (xHi - xLo < 10) { const c = (xHi + xLo) / 2; xLo = c - 10; xHi = c + 10; }   // all at one load: give the axis some width
+    const xp = (xHi - xLo) * 0.08, yp = (yHi - yLo) * 0.15 || Math.abs(yHi) * 0.1 || 1; xLo -= xp; xHi += xp; yLo -= yp; yHi += yp;
+    const X = v => sx(f, v, xLo, xHi), Y = v => sy(f, v, yLo, yHi), yd = rel ? 0 : dp(k);
     let s = '<svg viewBox="0 0 ' + f.W + ' ' + f.H + '" role="img" aria-label="Metric against load" font-family=\'' + FONT + '\' font-size="13">';
-    niceTicks(yLo, yHi, 5).forEach(v => { s += '<line x1="' + f.pad.l + '" x2="' + (f.W - f.pad.r) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#eeeeea"/>' + T(f.pad.l - 6, Y(v) + 4, fmtN(v, Math.max(0, dp(k) - 1)), ' text-anchor="end" fill="#6b7079"'); });
+    niceTicks(yLo, yHi, 5).forEach(v => { s += '<line x1="' + f.pad.l + '" x2="' + (f.W - f.pad.r) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#eeeeea"/>' + T(f.pad.l - 6, Y(v) + 4, fmtN(v, Math.max(0, yd - 1)) + (rel ? '%' : ''), ' text-anchor="end" fill="#6b7079"'); });
+    if (rel && yLo < 100 && yHi > 100) s += '<line x1="' + f.pad.l + '" x2="' + (f.W - f.pad.r) + '" y1="' + Y(100) + '" y2="' + Y(100) + '" stroke="#9a9ea6" stroke-dasharray="3 4"/>';
     niceTicks(xLo, xHi, 6).forEach(v => { s += T(X(v), f.H - f.pad.b + 16, fmtN(v, 0), ' text-anchor="middle" fill="#6b7079"'); });
     s += T(f.pad.l + f.iw / 2, f.H - 6, hasLoad ? 'External load (% body mass)' : 'System mass (kg)', ' text-anchor="middle" fill="#3b3f47" font-weight="600"');
-    // per-condition mean ± SD and trend line
-    const means = order.keys.map(g => { const ps = pts.filter(p => p.g === g); if (!ps.length) return null; const st = stats(ps.map(p => p.y)); return { g, x: mean(ps.map(p => p.x)), m: st.m, s: st.s, col: order.colour(g) }; }).filter(Boolean).sort((a, b) => a.x - b.x);
-    if (means.length > 1) s += '<path d="' + means.map((m, i) => (i ? 'L' : 'M') + X(m.x) + ' ' + Y(m.m)).join(' ') + '" fill="none" stroke="#16181d" stroke-width="1.6"/>';
-    pts.forEach(p => { s += '<circle cx="' + X(p.x) + '" cy="' + Y(p.y) + '" r="4" fill="' + order.colour(p.g) + '" fill-opacity=".45"><title>' + esc(p.t.meta.base) + ': ' + fmtN(p.y, dp(k)) + '</title></circle>'; });
+    const gKeys = [...new Set(pts.map(p => p.g))];
+    const means = gKeys.map(g => { const ps = pts.filter(p => p.g === g); const st = stats(ps.map(p => p.y)); return { g, x: mean(ps.map(p => p.x)), m: st.m, s: st.s, col: ps[0].col, line: ps[0].line, label: modeIs('athletes') ? ps[0].t.meta.athlete + ' · ' + bandLabel(bandOf(ps[0].t)) : g }; }).sort((a, b) => a.x - b.x);
+    [...new Set(means.map(m => m.line))].forEach(line => {
+      const ms = means.filter(m => m.line === line); if (ms.length < 2) return;
+      s += '<path d="' + ms.map((m, i) => (i ? 'L' : 'M') + X(m.x) + ' ' + Y(m.m)).join(' ') + '" fill="none" stroke="' + (modeIs('athletes') ? ms[0].col : '#16181d') + '" stroke-width="1.8"/>';
+    });
+    pts.forEach(p => { s += '<circle cx="' + X(p.x) + '" cy="' + Y(p.y) + '" r="4" fill="' + p.col + '" fill-opacity=".45"><title>' + esc(p.t.meta.base) + ': ' + fmtN(p.y, yd) + (rel ? '%' : '') + '</title></circle>'; });
     means.forEach(m => {
       if (m.s != null) s += '<line x1="' + X(m.x) + '" x2="' + X(m.x) + '" y1="' + Y(m.m - m.s) + '" y2="' + Y(m.m + m.s) + '" stroke="#16181d" stroke-width="1.6"/>';
-      s += '<circle cx="' + X(m.x) + '" cy="' + Y(m.m) + '" r="7" fill="' + m.col + '" stroke="#16181d" stroke-width="1.6"><title>' + esc(m.g) + ': ' + fmtN(m.m, dp(k)) + (m.s != null ? ' ± ' + fmtN(m.s, dp(k)) : '') + '</title></circle>';
-      s += T(X(m.x) + 10, Y(m.m) - 8, fmtN(m.m, dp(k)), ' font-weight="700" fill="#16181d"');
+      s += '<circle cx="' + X(m.x) + '" cy="' + Y(m.m) + '" r="7" fill="' + m.col + '" stroke="#16181d" stroke-width="1.6"><title>' + esc(m.label) + ': ' + fmtN(m.m, yd) + (rel ? '%' : '') + (m.s != null ? ' ± ' + fmtN(m.s, yd) : '') + '</title></circle>';
+      if (means.length <= 14) s += T(X(m.x) + 10, Y(m.m) - 8, fmtN(m.m, yd) + (rel ? '%' : ''), ' font-weight="700" fill="#16181d"');
     });
-    box.innerHTML = s + '</svg><p class="hint">Large dots: condition mean ± SD. Small dots: trials. ' + esc(label(k)) + (unit(k) ? ' (' + esc(unit(k)) + ')' : '') + '.</p>';
+    const leg = modeIs('athletes') ? '<div class="legend-row">' + [...new Set(pts.map(p => p.t.meta.athlete))].map(n => '<span><i style="background:' + athleteColour(n) + '"></i>' + esc(n) + '</span>').join('') + '</div>' : '';
+    box.innerHTML = s + '</svg>' + leg + '<p class="hint">' + (modeIs('trials') ? 'Dots: the picked trials. ' : 'Large dots: mean ± SD at each load' + (modeIs('athletes') ? ' for each athlete' : '') + '. Small dots: trials. Lines join one athlete' + (modeIs('athletes') ? '' : ' in one session') + '. ') + esc(label(k)) + (rel ? ', as % of the athlete\'s own bodyweight value (100% = their bodyweight catch), so athletes with different baselines can be compared.' : (unit(k) ? ' (' + esc(unit(k)) + ').' : '.')) + '</p>';
   }
 
   function drawCatchMap(trials, order) {
     const box = $('#catchMap'); box.innerHTML = '';
-    const pts = trials.map(t => ({ t, x: num('stoppingDistance', t.result.metrics.stoppingDistance), y: num('timeTo90Stop', t.result.metrics.timeTo90Stop), g: groupName(t) })).filter(p => p.x != null && p.y != null);
+    const pts = trials.map(t => ({ t, x: num('stoppingDistance', t.result.metrics.stoppingDistance), y: num('timeTo90Stop', t.result.metrics.timeTo90Stop), g: order.keyOf(t) })).filter(p => p.x != null && p.y != null);
     if (pts.length < 2) { box.innerHTML = '<p>Needs at least two catches.</p>'; return; }
     const f = svgFrame(560, 300, { l: 52, r: 16, t: 22, b: 42 });
     const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
@@ -752,7 +835,7 @@
     s += '<line x1="' + X(mx) + '" x2="' + X(mx) + '" y1="' + f.pad.t + '" y2="' + (f.pad.t + f.ih) + '" stroke="#9a9ea6" stroke-dasharray="3 4"/><line x1="' + f.pad.l + '" x2="' + (f.W - f.pad.r) + '" y1="' + Y(my) + '" y2="' + Y(my) + '" stroke="#9a9ea6" stroke-dasharray="3 4"/>';
     s += T(f.pad.l + 8, f.pad.t + f.ih - 10, 'Deceleration: short and fast', ' fill="#0b6b62" font-weight="700"');
     s += T(f.W - f.pad.r - 8, f.pad.t + 14, 'Dissipating: long and soft', ' text-anchor="end" fill="#8a5300" font-weight="700"');
-    pts.forEach(p => { s += '<circle cx="' + X(p.x) + '" cy="' + Y(p.y) + '" r="6.5" fill="' + order.colour(p.g) + '" stroke="#16181d" stroke-width="1.2"><title>' + esc(p.t.meta.base) + ': ' + fmtN(p.x, 1) + ' cm, ' + fmtN(p.y, 0) + ' ms</title></circle>'; });
+    pts.forEach(p => { s += '<circle cx="' + X(p.x) + '" cy="' + Y(p.y) + '" r="6.5" fill="' + colourFor(p.t, order) + '" stroke="#16181d" stroke-width="1.2"><title>' + esc(p.t.meta.base) + ': ' + fmtN(p.x, 1) + ' cm, ' + fmtN(p.y, 0) + ' ms</title></circle>'; });
     s += T(f.pad.l + f.iw / 2, f.H - 6, 'Stopping distance (cm)', ' text-anchor="middle" fill="#3b3f47" font-weight="600"') + T(8, 14, 'Time to 90% stop (ms)', ' fill="#3b3f47" font-weight="600"');
     const leg = '<div class="legend-row">' + order.keys.filter(k => pts.some(p => p.g === k)).map(k => '<span><i style="background:' + order.colour(k) + '"></i>' + esc(k) + '</span>').join('') + '</div>';
     box.innerHTML = s + '</svg>' + leg + '<p class="hint">Dashed lines are your medians. The labels follow Handford, Bright et al.\'s eccentric framework: deceleration eccentrics stop as quickly as possible with minimal displacement; dissipating eccentrics stop over a longer distance.</p>';
@@ -764,10 +847,75 @@
       const ts = order.groups.get(k).filter(t => t.result.metrics.shareImpact != null); if (!ts.length) return '';
       const sh = ['shareImpact', 'shareReflex', 'shareVoluntary'].map(m => mean(ts.map(t => t.result.metrics[m])));
       const pos = sh.map(v => Math.max(0, v)), tot = pos.reduce((a, b) => a + b, 0) || 1;
-      return '<div class="sig-row"><span><i class="swatch" style="background:' + order.colour(k) + '"></i>' + esc(k) + ' <span class="hint">n=' + ts.length + '</span></span><div class="stack">' +
+      return '<div class="sig-row"><span><i class="swatch" style="background:' + order.colour(k) + '"></i>' + esc(k) + (modeIs('trials') ? '' : ' <span class="hint">n=' + ts.length + '</span>') + '</span><div class="stack">' +
         ['impact', 'reflex', 'voluntary'].map((w, i) => '<div style="width:' + (100 * pos[i] / tot) + '%;background:' + PC[w] + ';color:' + (w === 'voluntary' ? '#16181d' : '#fff') + '">' + (pos[i] / tot > 0.07 ? Math.round(sh[i]) + '%' : '') + '</div>').join('') + '</div></div>';
     }).join('');
     box.innerHTML = rows ? rows + '<div class="legend-row" style="margin-top:8px"><span><i style="background:' + PC.impact + '"></i>Impact 0–50 ms</span><span><i style="background:' + PC.reflex + '"></i>Reflex window 50–100 ms</span><span><i style="background:' + PC.voluntary + '"></i>Voluntary &gt; 100 ms</span></div>' : '<p class="hint">No catches yet.</p>';
+  }
+
+  // "Pick trials": metrics down the side, one column per trial, Δ from the reference trial
+  // signed difference text; a difference that rounds to zero shows as 0, with no sign or %
+  function deltaText(d, base, k) {
+    const half = 0.5 * Math.pow(10, -dp(k));
+    if (Math.abs(d) < half) return '0';
+    const pct = Math.abs(base) >= half && Math.abs(base) > 1e-9 ? 100 * d / Math.abs(base) : null;
+    return (d >= 0 ? '+' : '−') + fmtN(Math.abs(d), dp(k)) + (pct != null ? ' (' + (pct >= 0 ? '+' : '−') + Math.abs(pct).toFixed(1) + '%)' : '');
+  }
+  const DESCRIPTORS = new Set(['systemMass', 'systemWeight', 'externalLoad', 'externalLoadPct', 'bodyMass']);   // describe the trial; no better/worse
+  function renderTrialDiff(trials, order) {
+    const box = $('#cmpSummary');
+    if (!trials.length) { box.innerHTML = '<p class="hint">Pick trials above. The first one you pick is the reference; click a column header to change it.</p>'; return; }
+    if (!trials.some(t => t.id === state.cmp.ref)) state.cmp.ref = trials[0].id;
+    const ref = trials.find(t => t.id === state.cmp.ref);
+    const keys = tableKeys(trials, false);
+    if (state.cmp.metric && !keys.includes(state.cmp.metric)) keys.push(state.cmp.metric);
+    let h = '<div class="table-scroll"><table class="data diff"><tr><th class="l">Metric</th>' + trials.map(t => '<th class="ref-pick' + (t === ref ? ' is-ref' : '') + '" data-id="' + t.id + '" title="' + (t === ref ? 'Reference trial' : 'Click to make this the reference') + '"><i class="swatch" style="background:' + colourFor(t, order) + '"></i>' + esc(t.meta.base) + '<br><span class="hint">' + (t === ref ? 'reference' : esc(sessionOf(t).label || '') + ' · set as ref') + '</span></th>').join('') + '</tr>';
+    keys.forEach(k => {
+      const rv = num(k, ref.result.metrics[k]);
+      h += '<tr><td class="l" title="' + esc(E.MD[k] ? E.MD[k][3] : '') + '">' + esc(label(k)) + (unit(k) ? ' <span class="hint">' + esc(unit(k)) + '</span>' : '') + '</td>' + trials.map(t => {
+        const v = num(k, t.result.metrics[k]); if (v == null) return '<td>–</td>';
+        if (t === ref || rv == null) return '<td><b>' + fmtN(v, dp(k)) + '</b></td>';
+        const d = v - rv, dir = DIR[k] || 0;
+        const cls = dir && Math.abs(d) > 0.5 * Math.pow(10, -dp(k)) ? (d * dir > 0 ? 'good' : 'bad') : '';
+        return '<td>' + fmtN(v, dp(k)) + '<br><span class="delta ' + cls + '">' + deltaText(d, rv, k) + '</span></td>';
+      }).join('') + '</tr>';
+    });
+    box.innerHTML = h + '</table></div><p class="hint">Green = better, red = worse, for metrics with a clear "better" direction. Compare any difference with the trial-to-trial CV% in the condition summary before reading much into it.</p>';
+    box.querySelectorAll('th.ref-pick').forEach(th => th.addEventListener('click', () => { state.cmp.ref = +th.dataset.id; renderCompare(); }));
+  }
+
+  // "Between athletes": one row per athlete; Δ and effect size against the reference athlete
+  function renderAthleteTable(trials, order) {
+    const box = $('#cmpSummary');
+    if (!trials.length) { box.innerHTML = '<p class="hint">No trials at this load and session.</p>'; return; }
+    if (!order.keys.includes(state.cmp.refAthlete)) state.cmp.refAthlete = order.keys[0];
+    const refName = state.cmp.refAthlete;
+    const keys = (E.HEADLINE[state.cmp.type] || []).slice();
+    if (state.cmp.metric && !keys.includes(state.cmp.metric)) keys.push(state.cmp.metric);
+    ['systemMass', 'externalLoadPct'].forEach(k => { if (trials.some(t => t.result.metrics[k] != null) && !keys.includes(k)) keys.unshift(k); });
+    const st = (name, k) => stats(order.groups.get(name).map(t => num(k, t.result.metrics[k])));
+    let h = '<div class="table-scroll"><table class="data"><tr><th class="l">Athlete</th><th>n</th>' + keys.map(k => '<th title="' + esc(E.MD[k] ? E.MD[k][3] : '') + '">' + esc(label(k)) + '<br><span class="hint">' + esc(unit(k)) + '</span></th>').join('') + '</tr>';
+    order.keys.forEach(name => {
+      const isRef = name === refName;
+      h += '<tr><td class="l ref-ath" data-name="' + esc(name) + '" title="' + (isRef ? 'Reference athlete' : 'Click to make this the reference') + '"><i class="swatch" style="background:' + athleteColour(name) + '"></i><b>' + esc(name) + '</b><br><span class="hint">' + (isRef ? 'reference' : 'set as ref') + '</span></td><td>' + order.groups.get(name).length + '</td>' + keys.map(k => {
+        const a = st(name, k); if (!a) return '<td>–</td>';
+        const cv = a.cv != null && Math.abs(a.m) >= 0.5 * Math.pow(10, -dp(k)) ? a.cv : null;
+        let cell = fmtN(a.m, dp(k)) + (a.s != null ? ' <span class="hint">± ' + fmtN(a.s, dp(k)) + (cv != null ? ' (' + cv.toFixed(1) + '%)' : '') + '</span>' : '');
+        if (!isRef) {
+          const b = st(refName, k);
+          if (b) {
+            const d = a.m - b.m, dir = DIR[k] || 0;
+            let es = '';
+            if (!DESCRIPTORS.has(k) && a.n > 1 && b.n > 1 && a.s != null && b.s != null && Math.abs(d) >= 0.5 * Math.pow(10, -dp(k))) { const sp = Math.sqrt(((a.n - 1) * a.s * a.s + (b.n - 1) * b.s * b.s) / (a.n + b.n - 2)); if (sp > 0) es = ' · d ' + (d / sp >= 0 ? '+' : '−') + Math.abs(d / sp).toFixed(2); }
+            const cls = dir && Math.abs(d) > 0.5 * Math.pow(10, -dp(k)) ? (d * dir > 0 ? 'good' : 'bad') : '';
+            cell += '<br><span class="delta ' + cls + '">' + deltaText(d, b.m, k) + es + '</span>';
+          }
+        }
+        return '<td>' + cell + '</td>';
+      }).join('') + '</tr>';
+    });
+    box.innerHTML = h + '</table></div><p class="hint">Δ = athlete mean − reference athlete mean. d = Cohen\'s d using the pooled within-athlete SD. With 2–3 trials each, treat it as descriptive. Set the load filter to compare like with like: loads are matched by measured % body mass, to the nearest 20%.</p>';
+    box.querySelectorAll('td.ref-ath').forEach(td => td.addEventListener('click', () => { state.cmp.refAthlete = td.dataset.name; renderCompare(); }));
   }
 
   function renderSummary(trials, order) {
@@ -955,7 +1103,7 @@
   $('#btnNext').addEventListener('click', () => step(1));
   $('#btnDemo').addEventListener('click', loadDemo);
   $('#btnDemoSide').addEventListener('click', loadDemo);
-  $('#btnClear').addEventListener('click', () => { if (!state.trials.length) return; state.trials = []; state.athletes = {}; state.current = null; renderAll(); });
+  $('#btnClear').addEventListener('click', () => { if (!state.trials.length) return; state.trials = []; state.athletes = {}; state.current = null; state.cmp.sel = []; state.cmp.ref = null; renderAll(); });
   $('#btnSettings').addEventListener('click', openSettings);
   $('#settingsForm').addEventListener('submit', applySettings);
   $('#btnDefaults').addEventListener('click', () => { state.settings = defaultSettings(); saveSettings(); $('#settingsDlg').close(); analyseAll(); renderAll(); toast('Defaults restored.'); });
@@ -965,6 +1113,24 @@
   $('#cmpColour').addEventListener('change', e => { state.cmp.colour = e.target.value; renderCompare(); });
   $('#cmpMean').addEventListener('change', e => { state.cmp.mean = e.target.checked; renderCompare(); });
   $('#cmpMetric').addEventListener('change', e => { state.cmp.metric = e.target.value; renderCompare(); });
+  document.querySelectorAll('#cmpMode button').forEach(b => b.addEventListener('click', () => {
+    state.cmp.mode = b.dataset.mode;
+    if (b.dataset.mode === 'trials' && !state.cmp.sel.length) { const t = cur(); if (t && ok(t)) { state.cmp.type = t.meta.type; state.cmp.sel = siblings(t).map(x => x.id); state.cmp.ref = t.id; } }
+    renderCompare();
+  }));
+  $('#cmpBand').addEventListener('change', e => { state.cmp.band = e.target.value === 'all' ? 'all' : +e.target.value; renderCompare(); });
+  $('#cmpSession').addEventListener('change', e => { state.cmp.session = e.target.value; renderCompare(); });
+  $('#cmpRel').addEventListener('change', e => { state.cmp.rel = e.target.checked; renderCompare(); });
+  $('#cmpClear').addEventListener('click', () => { state.cmp.sel = []; state.cmp.ref = null; renderCompare(); });
+  $('#btnCompareThis').addEventListener('click', () => {
+    const t = cur(); if (!t || !ok(t)) return;
+    if (state.cmp.type !== t.meta.type) state.cmp.sel = state.cmp.sel.filter(id => { const x = state.trials.find(y => y.id === id); return x && x.meta.type === t.meta.type; });
+    state.cmp.type = t.meta.type; state.cmp.mode = 'trials';
+    if (!state.cmp.sel.includes(t.id)) state.cmp.sel.push(t.id);
+    if (state.cmp.ref == null || !state.cmp.sel.includes(state.cmp.ref)) state.cmp.ref = t.id;
+    toast(t.meta.base + ' added to the comparison (' + state.cmp.sel.length + ' picked).');
+    setTab('compare');
+  });
   $('#tblType').addEventListener('change', e => { state.tbl.type = e.target.value; renderTable(); });
   $('#tblAll').addEventListener('change', e => { state.tbl.all = e.target.checked; renderTable(); });
   document.querySelector('.brand').addEventListener('click', e => { e.preventDefault(); setTab('trial'); });

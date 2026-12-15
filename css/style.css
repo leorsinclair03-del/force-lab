@@ -8,6 +8,7 @@
   font-family: "Hanken Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
 }
 * { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
 html, body { margin: 0; }
 body { background: var(--bg); color: var(--ink); font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
@@ -101,6 +102,23 @@ main { padding: 26px 30px 80px; max-width: 1400px; width: 100%; }
 .page-head { margin-bottom: 16px; }
 .page-head h2 { font-size: 34px; font-weight: 800; }
 .lede-sm { color: var(--muted); margin: 6px 0 0; }
+.seg { display: inline-flex; background: var(--plane); border-radius: 11px; padding: 4px; gap: 4px; margin-bottom: 14px; }
+.seg button { border: none; background: transparent; padding: 8px 16px; border-radius: 8px; color: var(--ink2); }
+.seg button.on { background: var(--ink); color: #fff; }
+.pick-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 7px 0; border-top: 1px solid var(--line); }
+.pick-row:first-child { border-top: none; }
+.pick-group { padding: 4px 10px; font-size: 13px; min-width: 190px; text-align: left; }
+.pick-group.on { background: var(--plane); border-color: var(--ink); }
+.pick-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chipbtn { padding: 4px 12px; font-size: 13px; border-radius: 999px; }
+.chipbtn.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.rel-toggle { margin: -2px 0 8px; font-size: 13px; }
+.delta { font-size: 12px; font-weight: 600; color: var(--muted); }
+.delta.good { color: var(--good); } .delta.bad { color: var(--bad); }
+table.data th.ref-pick, table.data td.ref-ath { cursor: pointer; }
+table.data th.is-ref { background: #fffbd6; }
+table.diff td { vertical-align: top; }
+.nav-trial { align-items: center; }
 .controls { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
 .spacer { flex: 1; }
 

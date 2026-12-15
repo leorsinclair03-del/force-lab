@@ -78,6 +78,7 @@
             <div id="trialChips" class="chips"></div>
           </div>
           <div class="nav-trial">
+            <button id="btnCompareThis" class="small" title="Add this trial to Compare → Pick trials">+ Compare</button>
             <button id="btnPrev" class="icon" title="Previous trial (←)">‹</button>
             <button id="btnNext" class="icon" title="Next trial (→)">›</button>
           </div>
@@ -114,18 +115,30 @@
     </section>
 
     <section id="tab-compare" class="tab-panel">
-      <div class="page-head"><h2>Compare</h2><p class="lede-sm">Curves aligned at an event, condition summaries, and how the catch changes with load.</p></div>
+      <div class="page-head"><h2>Compare</h2><p class="lede-sm">Conditions, any trials you pick, or athletes against each other.</p></div>
+      <div class="seg" id="cmpMode" role="group" aria-label="Compare mode">
+        <button data-mode="condition" class="on">By condition</button>
+        <button data-mode="trials">Pick trials</button>
+        <button data-mode="athletes">Between athletes</button>
+      </div>
       <div class="controls">
         <label>Test <select id="cmpType"></select></label>
+        <label data-modes="athletes">Load <select id="cmpBand"></select></label>
+        <label data-modes="athletes">Session <select id="cmpSession"></select></label>
         <label>Align at <select id="cmpAlign"></select></label>
         <label>Units <select id="cmpUnit"><option value="BW">× system weight</option><option value="NKG">N/kg body mass</option><option value="N">Newtons</option></select></label>
-        <label>Colour by <select id="cmpColour"><option value="condition">Condition</option><option value="trial">Trial</option><option value="athlete">Athlete</option></select></label>
-        <label class="check"><input type="checkbox" id="cmpMean" checked> Condition means</label>
+        <label data-modes="condition">Colour by <select id="cmpColour"><option value="condition">Condition</option><option value="trial">Trial</option><option value="athlete">Athlete</option></select></label>
+        <label class="check" data-modes="condition athletes"><input type="checkbox" id="cmpMean" checked> Group means</label>
       </div>
+      <section class="panel" id="cmpPickerPanel" data-modes="trials">
+        <div class="panel-head"><h3>Trials to compare</h3><span class="hint">Click trials to add or remove them; click a group to toggle all of it. ★ = reference.</span><button id="cmpClear" class="small">Clear</button></div>
+        <div id="cmpPicker"></div>
+      </section>
       <section class="panel"><div id="cmpChart"></div></section>
       <div class="two-col">
         <section class="panel">
           <div class="panel-head"><h3>Load–response</h3><select id="cmpMetric" aria-label="Metric"></select></div>
+          <label class="check rel-toggle" data-modes="condition athletes"><input type="checkbox" id="cmpRel"> Show as % of each athlete's own bodyweight value</label>
           <div id="cmpLoad" class="svgbox"></div>
         </section>
         <section class="panel" id="catchMapPanel">
@@ -134,10 +147,10 @@
         </section>
       </div>
       <section class="panel" id="sigPanel">
-        <div class="panel-head"><h3>Braking signature by condition</h3><span class="hint">Share of braking net impulse in each window after touchdown. A share below 0 means force was still under system weight (still speeding up), so the later windows add to more than 100%.</span></div>
+        <div class="panel-head"><h3 id="sigTitle">Braking signature by condition</h3><span class="hint">Share of braking net impulse in each window after touchdown. A share below 0 means force was still under system weight (still speeding up), so the later windows add to more than 100%.</span></div>
         <div id="sigBars"></div>
       </section>
-      <h3 class="section-title">Condition summary <span class="hint">mean ± SD (CV%)</span></h3>
+      <h3 class="section-title" id="cmpSumTitle">Condition summary <span class="hint">mean ± SD (CV%)</span></h3>
       <div id="cmpSummary"></div>
     </section>
 

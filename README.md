@@ -98,6 +98,16 @@ A reflexive squat is a *deceleration eccentric* in Handford, Bright et al.'s ecc
 
 Metrics without a published source are derived from the same force, velocity and displacement data. Report them as derived, and check their reliability in your own data.
 
+## Compare
+
+The Compare tab has three modes:
+
+- **By condition:** mean curves, load–response, catch map and braking signature for each athlete × condition (× session date).
+- **Pick trials:** choose any trials, from any athlete, condition or session, and compare them side by side. The overlay, catch map and braking signature show each trial, and a trial-by-trial table shows every metric's difference from a reference trial (click a column to change the reference). The **+ Compare** button on a trial adds it straight to the selection.
+- **Between athletes:** filter by load (matched by *measured* % body mass, to the nearest 20%) and session, then compare athletes. You get mean curves, a table of mean ± SD (CV%), and the difference and Cohen's d against a reference athlete. Load–response can be shown as **% of each athlete's own bodyweight value**, so athletes with different baselines can be compared.
+
+Untick a trial in the sidebar to leave it out of every comparison (e.g. a CTR trial that isn't a true drop).
+
 ## Validation
 
 ```
