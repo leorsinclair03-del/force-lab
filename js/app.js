@@ -56,7 +56,7 @@
     ['resIntegration', 'Primary integration', 'select:forward=Forward from quiet stance|reverse=Reverse from the final still second', 'The other direction is always run as a check (Baca 1999; Vanrenterghem et al. 2001).'],
     ['stopPct', 'Stop (% of peak velocity removed)', 'number', '90% by default: the braking phase is drawn to here.'],
     ['zeroTol', 'Lowest-point tolerance (m/s)', 'number', 'Lowest point = first v ≥ 0 after the stop; if velocity creeps just below zero, the first v ≥ −tolerance (capped at +0.5 s).'],
-    ['brakeEnd', 'Braking metrics end at', 'select:low=Lowest point (Hawkin landing phase)|stop=The stop', 'Window shares, centroid, B1|B2, peaks, work and average deceleration.'],
+    ['brakeEnd', 'Braking phase ends at', 'select:low=Zero velocity (lowest point, Hawkin landing phase)|stop=The stop (% of velocity removed)', 'Where braking ends and the stick begins, on the chart and for the braking metrics (window shares, centroid, B1|B2, peaks, work, deceleration).'],
     ['impactWin', 'Impact window (ms)', 'number', 'Impact share: 0 to this (50 ms).'],
     ['reflexWin', 'Reflex window end (ms)', 'number', 'Reflex share: impact window to this (100 ms; Komi 2000; Taube et al. 2012).'],
     ['ttsBandPct', 'Stabilisation band (% SW)', 'number', 'Hawkin: within 5% of system weight…'],
@@ -68,7 +68,7 @@
     ['dropHeightCm', 'Box height for DJ / DL (cm)', 'number', 'Only used as Hawkin\'s last fallback.'],
     ['imtpOnsetBackMs', 'IMTP onset shift back (ms)', 'number', '0 = onset at weighing + 5 SD (Dos\'Santos et al. 2017).']
   ];
-  const PHASE_KEYS = [['release', 'Release', 'Onset → feet leave the plate (unweighting)'], ['freefall', 'Free fall', 'Feet off the plate'], ['braking', 'Braking', 'Touchdown → 90% stop (eccentric deceleration)'], ['stick', 'Stick', '90% stop → stable (stabilisation)'], ['hold', 'Hold', 'Stable for the hold time']];
+  const PHASE_KEYS = [['release', 'Release', 'Onset → feet leave the plate (unweighting)'], ['freefall', 'Free fall', 'Feet off the plate'], ['braking', 'Braking', 'Touchdown → zero velocity (eccentric deceleration)'], ['stick', 'Stick', '90% stop → stable (stabilisation)'], ['hold', 'Hold', 'Stable for the hold time']];
 
   const state = {
     trials: [], athletes: {}, current: null, tab: 'trial', yUnit: 'N',
@@ -564,7 +564,7 @@
     s += '<path d="' + p + '" fill="none" stroke="#16181d" stroke-width="1.8"/>';
     if (stable != null && stable <= b0) { const xx = X(Math.max(stable, start)); s += '<line x1="' + xx + '" x2="' + xx + '" y1="' + f.pad.t + '" y2="' + (f.pad.t + f.ih) + '" stroke="' + PC.stick + '" stroke-width="2"/>' + T(xx + 5, f.pad.t + 12, 'stable', ' fill="' + PC.stick + '" font-weight="700"'); }
     niceTicks((start - a0) / fs * 1000, (b0 - a0) / fs * 1000, 6).forEach(ms => { s += T(X(a0 + ms / 1000 * fs), f.H - f.pad.b + 16, Math.round(ms) + '', ' text-anchor="middle" fill="#6b7079"'); });
-    s += T(f.pad.l + f.iw / 2, f.H - 4, 'ms after the 90% stop', ' text-anchor="middle" fill="#3b3f47" font-weight="600"');
+    s += T(f.pad.l + f.iw / 2, f.H - 4, 'ms after ' + (state.settings.brakeEnd === 'stop' ? 'the stop' : 'zero velocity (lowest point)'), ' text-anchor="middle" fill="#3b3f47" font-weight="600"');
     s += '</svg>';
     const d = el('section', { class: 'insight' });
     d.innerHTML = '<h3>Stick</h3><p class="sub">"Be the statue": force around system weight after the catch. The band is ±' + band + '%; stable means staying inside it for ' + (state.settings.ttsHold || 1) + ' s (Hawkin).</p>' + s +
@@ -1020,10 +1020,10 @@
       '<div class="table-scroll" style="max-height:none;margin-bottom:12px"><table class="data phase-table"><tr><th class="l">Phase</th><th class="l">From → to</th><th class="l">What it reflects</th></tr>' +
       '<tr><td class="l"><i class="swatch" style="background:' + PC.release + '"></i>' + esc(pn.release) + '</td><td class="l">Onset (weight − 5 SD, −30 ms) → feet leave the plate</td><td class="l" style="white-space:normal">How fast the athlete gets out from under the load (the unweighting / pull-under)</td></tr>' +
       '<tr><td class="l"><i class="swatch" style="background:' + PC.freefall + '"></i>' + esc(pn.freefall) + '</td><td class="l">Take-off → touchdown (Lake threshold)</td><td class="l" style="white-space:normal">Sets the entry speed (contact velocity)</td></tr>' +
-      '<tr><td class="l"><i class="swatch" style="background:' + PC.braking + '"></i>' + esc(pn.braking) + '</td><td class="l">Touchdown → 90% stop</td><td class="l" style="white-space:normal">Eccentric deceleration. Inside it: <b>impact</b> 0–50 ms, <b>reflex window</b> 50–100 ms, <b>voluntary</b> &gt; 100 ms</td></tr>' +
-      '<tr><td class="l"><i class="swatch" style="background:' + PC.stick + '"></i>' + esc(pn.stick) + '</td><td class="l">90% stop → stable</td><td class="l" style="white-space:normal">Settling into the catch: "stick it", "be the statue"</td></tr>' +
+      '<tr><td class="l"><i class="swatch" style="background:' + PC.braking + '"></i>' + esc(pn.braking) + '</td><td class="l">Touchdown → ' + (s.brakeEnd === 'stop' ? s.stopPct + '% stop' : 'zero velocity (lowest point)') + '</td><td class="l" style="white-space:normal">Eccentric deceleration. Inside it: <b>impact</b> 0–50 ms, <b>reflex window</b> 50–100 ms, <b>voluntary</b> &gt; 100 ms</td></tr>' +
+      '<tr><td class="l"><i class="swatch" style="background:' + PC.stick + '"></i>' + esc(pn.stick) + '</td><td class="l">' + (s.brakeEnd === 'stop' ? s.stopPct + '% stop' : 'Zero velocity') + ' → stable</td><td class="l" style="white-space:normal">Settling into the catch: "stick it", "be the statue"</td></tr>' +
       '<tr><td class="l"><i class="swatch" style="background:' + PC.hold + '"></i>' + esc(pn.hold) + '</td><td class="l">Stable for ' + s.ttsHold + ' s</td><td class="l" style="white-space:normal">Hawkin stabilisation criterion met</td></tr></table></div>' +
-      '<p>The braking phase is drawn to the <b>90% stop</b>, the moment 90% of the peak downward velocity is gone, because on real catches the centre of mass creeps into the bottom position and the exact v = 0 point drifts. Hawkin\'s v = 0 "landing phase" is still reported as <i>Braking phase (to v = 0)</i>. You can rename the phases in Settings.</p>' +
+      '<p>By default the braking phase ends at <b>zero velocity</b>, the lowest point of the catch (Hawkin\'s landing phase), and the stick starts there. <i>Time to 90% stop</i> is still reported alongside it, because on real catches the centre of mass can creep into the bottom position, which makes the exact zero-velocity point drift. You can end the braking phase at the stop instead, and rename the phases, in Settings.</p>' +
       '<p><b>Latency windows.</b> Short- and medium-latency stretch reflexes appear roughly 30–80 ms after ground contact, and voluntary (long-latency) control from about 100–120 ms (Komi 2000; Taube et al. 2012). Allowing for electromechanical delay, braking force produced 50–100 ms after touchdown sits in the window where reflexes can contribute, and force from 0–50 ms reflects impact and pre-activation. These are <b>time windows, not proof of neural origin</b>; pair them with EMG to make that claim.</p>' +
       '<h3>Signal and events</h3><ul>' +
       '<li>Vertical force = sum of the plates. ' + sideL() + ' = Plate ' + (+s.leftPlate + 1) + '. Filter: <b>' + (+s.filterHz ? s.filterHz + ' Hz low-pass Butterworth, dual pass (Winter 2009)' : 'none (raw data, as Hawkin/VALD)') + '</b>.</li>' +

@@ -59,11 +59,11 @@ Metric names follow the Hawkin Dynamics metric database. The app's **Methods** t
 |---|---|---|
 | **Release** | Onset → feet leave the plate | Unweighting / pull-under speed |
 | **Free fall** | Take-off → touchdown | Sets entry speed (contact velocity) |
-| **Braking** | Touchdown → 90% stop | Eccentric deceleration. Split into **impact** (0–50 ms), **reflex window** (50–100 ms) and **voluntary** (> 100 ms) |
-| **Stick** | 90% stop → stable | Settling: "stick it", "be the statue" |
+| **Braking** | Touchdown → zero velocity (lowest point) | Eccentric deceleration. Split into **impact** (0–50 ms), **reflex window** (50–100 ms) and **voluntary** (> 100 ms) |
+| **Stick** | Zero velocity → stable | Settling: "stick it", "be the statue" |
 | **Hold** | Stable for 1 s | Hawkin stabilisation criterion met |
 
-The braking phase is drawn to the 90% stop, because the v = 0 point drifts as the COM creeps into the catch. Hawkin's v = 0 landing phase is still reported. Phase names can be changed in Settings.
+By default the braking phase ends at zero velocity (the lowest point, Hawkin's landing phase), and the stick starts there. Time to 90% stop is still reported, because the zero-velocity point can drift as the COM creeps into the catch. Settings can end braking at the stop instead, and rename the phases.
 
 A reflexive squat is a *deceleration eccentric* in Handford, Bright et al.'s eccentric framework: stop as quickly as possible with minimal displacement. The Catch map in Compare plots stopping distance against time to 90% stop, so you can see deceleration-style and dissipating-style catches.
 

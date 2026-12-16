@@ -994,7 +994,8 @@
       } else ctx.notes.push('Force was back within ±' + (S.ttsBand * 100) + '% of system weight before velocity reached zero (COM still creeping down slowly).');
     } else ctx.warnings.push('Did not stabilise (needs ' + S.ttsHold + ' s within ±' + (S.ttsBand * 100) + '% of system weight).');
     // display phases: braking ends at the 90% stop (robust to integration creep near v = 0), then stick, then hold
-    const brakeEnd = ctx.events.stop90 != null ? ctx.events.stop90 : low;
+    // braking phase ends at zero velocity (lowest point, Hawkin landing phase) by default, or at the stop (Settings)
+    const brakeEnd = S.brakeEnd === 'stop' && ctx.events.stop90 != null ? ctx.events.stop90 : low;
     ctx.phases.push({ name: 'Braking', key: 'braking', i0: td, i1: brakeEnd, cls: 'braking' });
     if (tts && tts.idx > brakeEnd + 2) ctx.phases.push({ name: 'Stick', key: 'stick', i0: brakeEnd, i1: tts.idx, cls: 'stick' });
     if (tts) ctx.phases.push({ name: 'Hold', key: 'hold', i0: Math.max(tts.idx, brakeEnd), i1: Math.min(n - 1, Math.max(tts.idx, brakeEnd) + Math.round(S.ttsHold * fs)), cls: 'hold' });
