@@ -1360,6 +1360,7 @@
   const TEST_NAMES = { RES: 'Reflexive eccentric squat', CMJ: 'Countermovement jump', SJ: 'Squat jump', DJ: 'Drop jump', DL: 'Drop landing', IMTP: 'Isometric (IMTP / ISQ)', RJ: 'Multi rebound (10/5, pogo)', Other: 'Free run / other' };
 
   const REFERENCES = [
+    'Bazarevsky, V., Grishchenko, I., Raveendran, K., Zhu, T., Zhang, F., & Grundmann, M. (2020). BlazePose: On-device real-time body pose tracking. arXiv:2006.10204.',
     'Harry, J. R., Barker, L. A., & Paquette, M. R. (2020). A joint power approach to define countermovement jump phases using force platforms. Medicine & Science in Sports & Exercise, 52(4), 993–1000.',
     'Kruczek, K., Rebelo, A., Lake, J., & Nowak, M. (2026). Free-fall normalised peak braking velocity for countermovement jump monitoring. BMC Sports Science, Medicine and Rehabilitation, 18, 369.',
     'Street, G., McMillan, S., Board, W., Rasmussen, M., & Heneghan, J. M. (2001). Sources of error in determining countermovement jump height with the impulse method. Journal of Applied Biomechanics, 17(1), 43–54.',

@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const E = window.ForceEngine;
+  const FV = window.ForceVideo;
   const $ = s => document.querySelector(s);
   const el = (tag, attrs, html) => { const e = document.createElement(tag); if (attrs) for (const k in attrs) { if (k === 'class') e.className = attrs[k]; else e.setAttribute(k, attrs[k]); } if (html != null) e.innerHTML = html; return e; };
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -124,10 +125,10 @@
 
   /* ---------------- files ---------------- */
   function handleFiles(files, cb) {
-    const arr = Array.from(files);
+    const all = Array.from(files), vids = all.filter(f => FV.isVideo(f)), arr = all.filter(f => !FV.isVideo(f));
     let pending = arr.length;
-    if (!pending) return;
-    const done = () => { if (--pending === 0) { afterLoad(); if (cb) cb(); } };
+    if (!pending) { if (vids.length) { setTab('trial'); FV.addFiles(vids); } return; }
+    const done = () => { if (--pending === 0) { afterLoad(); if (vids.length) FV.addFiles(vids); if (cb) cb(); } };
     arr.forEach(f => {
       if (/\.dat$/i.test(f.name)) { toast(f.name + ': BioWare .dat is Kistler\'s raw binary. Export the trial as ASCII text from BioWare and drop the .txt.', 7000); return done(); }
       if (/\.(xlsx?|xls)$/i.test(f.name)) { toast(f.name + ': save the sheet as CSV first.'); return done(); }
@@ -268,7 +269,7 @@
   function renderTrial() {
     const t = cur();
     $('#empty').hidden = !!t; $('#trialView').hidden = !t;
-    if (!t) { if (chart) { chart.destroy(); chart = null; } return; }
+    if (!t) { if (chart) { chart.destroy(); chart = null; } FV.layout(null); return; }
     const r = t.result, M = r.metrics;
     $('#trialTitle').textContent = t.meta.base;
     const chips = [];
@@ -355,7 +356,8 @@
     const r = t.result, wrap = $('#chart');
     if (chart) { chart.destroy(); chart = null; }
     wrap.innerHTML = '';
-    if (!r || !r.F) return;
+    FV.layout(t);
+    if (!r || !r.F) { FV.after(t, null); return; }
     const fs = t.rec.fs, n = r.F.length, k = yScaleFactor(r, state.yUnit);
     const x = Array.from({ length: n }, (_, i) => i / fs);
     const yun = state.yUnit === 'N' ? 'N' : state.yUnit === 'BW' ? '×SW' : 'N/kg', ydp = state.yUnit === 'N' ? 0 : 2;
@@ -390,9 +392,12 @@
         Object.assign({}, axisBase, { scale: 'y', label: yUnitLabel(state.yUnit), size: 62 }),
         Object.assign({}, axisBase, { scale: 'v', side: 1, label: 'Velocity (m/s)', grid: { show: false }, show: !!(state.show.v && r.v), size: 56, stroke: SERIES_COL.v })
       ],
-      series, cursor: { drag: { x: true, y: false }, points: { size: 7 } }, legend: { live: true },
-      hooks: { drawClear: [u => drawPhases(u, r, fs)], draw: [u => drawEvents(u, r, fs, k)] }
+      series, legend: { live: true },
+      // with a video attached a plain drag scrubs it; Shift-drag still zooms
+      cursor: { drag: { x: true, y: false }, points: { size: 7 }, sync: { key: 'fl-trial' }, bind: { mousedown: (u, targ, handler) => e => { if (FV.scrubbing(t) && !e.shiftKey) return; handler(e); } } },
+      hooks: { drawClear: [u => drawPhases(u, r, fs)], draw: [u => drawEvents(u, r, fs, k)], setCursor: [u => FV.onCursor(t, u)], setScale: [(u, key) => { if (key === 'x') FV.onZoom(u); }] }
     }, data, wrap);
+    FV.after(t, chart);
     chart.over.addEventListener('click', () => {
       if (!state.picking) return;
       const xv = chart.posToVal(chart.cursor.left, 'x');
@@ -1041,6 +1046,14 @@
       '<li><b>Stu McMillan</b>: reflexive eccentrics train a rapid, instinctive response to eccentric loading. Measured here through brake timing: braking done by 50/100 ms, braking centroid, impact window shares, and impact : active ratio.</li>' +
       '<li><b>Anthony Donskov</b>: stiffness, force absorption and control, "emergency brakes", "be the statue". Measured here as vertical stiffness, stopping distance, average/peak deceleration, eccentric work, time to stabilisation, rebound after the catch, force oscillations and post-catch steadiness.</li></ul>' +
       '<p>Metrics without a published source are derived directly from the same force, velocity and displacement data and should be reported as such. Their reliability has not yet been established: check it in your own data (ICC, CV%) before relying on them.</p>' +
+      '<h3>Video and joint angles</h3><ul>' +
+      '<li><b>Matching</b>: a video you drop in is matched to the force file whose BioWare time stamp falls at the end of the video\'s recording time (iPhone creation date). Otherwise it goes on the trial you have open, with a warning if the times disagree.</li>' +
+      '<li><b>Sync</b>: video time = force time + offset. Automatic: the onset of the loudest sound (2 ms RMS envelope, the first point within 15% of its rise) is taken as touchdown on the plate. Where a browser decodes AAC audio without trimming the encoder delay in the file\'s edit list, that delay is removed. Check it on the video; <i>Touchdown is here</i> and ±1 frame set it by hand. Sync can only be as precise as one frame (16.7 ms at 60 fps).</li>' +
+      '<li><b>Frames</b>: every frame is decoded once, at the frame rate stored in the file, so scrubbing is frame-exact. Nothing is uploaded.</li>' +
+      '<li><b>Joints</b>: MediaPipe Pose (BlazePose, Bazarevsky et al. 2020) gives 2D image positions of the shoulder, hip, knee, ankle, heel and toe on the side nearest the camera. A joint you drag to its true position replaces the tracked point on that frame; the correction is interpolated linearly between the frames you fix and held before the first and after the last. With no tracking, the joints you click are joined linearly between frames.</li>' +
+      '<li><b>Filtering</b>: joint coordinates are low-pass filtered (2nd-order Butterworth, dual pass, 8 Hz by default; Winter 2009) before angles are calculated.</li>' +
+      '<li><b>Angles</b>: knee flexion = 180° − hip–knee–ankle angle; hip flexion = 180° − shoulder–hip–knee angle; ankle dorsiflexion = 90° − angle between the ankle→knee line and the heel→toe line; trunk lean and shank angle = the hip→shoulder and ankle→knee lines from vertical, forward positive.</li>' +
+      '<li><b>Limits</b>: these are 2D angles from one camera. They need the camera square to the movement and far enough away to keep perspective error small. Dark, loose clothing and dumbbells held at the sides hide the hip and knee: on the pilot video the tracker put the hip at the hand and dumbbell. Check and fix every frame you report, or use skin markers on the greater trochanter, lateral knee and lateral malleolus. The tracking has not been validated against marker-based motion capture here.</li></ul>' +
       '<h3>Validation</h3><p>Checked against synthetic force traces with known answers (1.5 N noise per plate, 1000 Hz). CMJ take-off velocity was within 0.8%, reflexive-squat contact velocity within 0.3%, time to 90% stop within 1 ms, and drop-jump drop height within 2%. Scripts are in <code>test/</code>.</p>' +
       '<h3>Metric dictionary</h3><div class="table-scroll" style="max-height:none"><table class="data"><tr><th class="l">Metric</th><th class="l">Unit</th><th class="l">Definition</th><th class="l">Source</th></tr>';
     Object.keys(E.MD).forEach(k => { const d = E.MD[k]; h += '<tr><td class="l">' + esc(label(k)) + '</td><td class="l">' + esc(d[1]) + '</td><td class="l" style="white-space:normal;min-width:300px">' + esc(d[3]) + '</td><td class="l" style="white-space:normal">' + esc(d[4]) + '</td></tr>'; });
@@ -1103,7 +1116,7 @@
   $('#btnNext').addEventListener('click', () => step(1));
   $('#btnDemo').addEventListener('click', loadDemo);
   $('#btnDemoSide').addEventListener('click', loadDemo);
-  $('#btnClear').addEventListener('click', () => { if (!state.trials.length) return; state.trials = []; state.athletes = {}; state.current = null; state.cmp.sel = []; state.cmp.ref = null; renderAll(); });
+  $('#btnClear').addEventListener('click', () => { if (!state.trials.length) return; state.trials.forEach(t => FV.detach(t, true)); state.trials = []; state.athletes = {}; state.current = null; state.cmp.sel = []; state.cmp.ref = null; renderAll(); });
   $('#btnSettings').addEventListener('click', openSettings);
   $('#settingsForm').addEventListener('submit', applySettings);
   $('#btnDefaults').addEventListener('click', () => { state.settings = defaultSettings(); saveSettings(); $('#settingsDlg').close(); analyseAll(); renderAll(); toast('Defaults restored.'); });
@@ -1138,9 +1151,19 @@
   window.addEventListener('keydown', e => {
     if (e.key === 'Escape' && state.picking) stopPicking();
     if (state.tab !== 'trial' || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) || $('#settingsDlg').open) return;
+    if (FV.keydown(cur(), e)) { e.preventDefault(); return; }
     if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1);
   });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (state.tab === 'trial' && cur()) drawTrialChart(cur()); });
+
+  $('#videoInput').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f && cur()) FV.addFiles([f], { target: cur() }); else if (f) toast('Load the force file first, then add its video.'); });
+  $('#btnAngles').addEventListener('click', () => FV.exportAngles(cur()));
+  FV.init({
+    cur, trials: () => state.trials, chart: () => chart, toast, download, axisBase: () => axisBase,
+    eventName: k => EVENT_NAMES[k] || k,
+    select: t => { state.current = t.id; renderSide(); setTab('trial'); },
+    redraw: () => { if (state.tab === 'trial' && cur()) renderTrial(); }
+  });
 
   renderAll();
   if (location.hash === '#demo') loadDemo();

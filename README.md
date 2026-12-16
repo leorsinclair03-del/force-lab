@@ -108,6 +108,17 @@ The Compare tab has three modes:
 
 Untick a trial in the sidebar to leave it out of every comparison (e.g. a CTR trial that isn't a true drop).
 
+## Video and joint angles
+
+Drop a trial's video in with its force file (or press **+ Video** on the trial). It stays on your computer.
+
+- **Matching:** an iPhone video is matched to the force file saved at the end of its recording time, using the video's creation date and the BioWare time stamp. Otherwise it goes on the open trial, with a warning if the times disagree.
+- **Sync:** the onset of the landing thud in the sound track is taken as touchdown on the plate. The AAC encoder delay is removed where the browser leaves it in. Check it, then use **Touchdown is here** or **±1 frame** to set it by hand. Sync is good to one frame (16.7 ms at 60 fps).
+- **Scrub:** hover or drag along the force trace and the video follows, frame by frame. **Shift-drag** zooms. **,** and **.** step one frame, and **Space** plays at 0.05–1× speed.
+- **Joints:** MediaPipe Pose (BlazePose; Apache-2.0, bundled in `vendor/mediapipe-pose`) tracks the shoulder, hip, knee, ankle, heel and toe on the side nearest the camera. **Fix joints** lets you drag any joint to where it really is. Fixes blend linearly between the frames you fix. **Athlete box** stops the tracker locking onto someone in the background.
+- **Angles** (2D, filtered at 8 Hz by default): knee flexion, hip flexion, ankle dorsiflexion, trunk lean and shank angle. The chart sits under the force trace on the same time axis. A table gives the angles at onset, take-off, touchdown, the 90% stop, v = 0 and stable, plus peak knee flexion, knee and hip flexion during braking, and peak knee flexion velocity. **Angles CSV** exports every frame.
+- **Limits:** these are single-camera 2D angles. Loose dark clothing and dumbbells at the sides hide the hip and knee, and on the pilot video the tracker put the hip at the hand and dumbbell. Fix the frames you report, or film with skin markers on the greater trochanter, lateral knee and lateral malleolus. iPhone HEVC video needs Safari, or Chrome on a Mac or recent Windows PC. **Most Compatible** (H.264) recording plays everywhere.
+
 ## Validation
 
 ```
@@ -127,4 +138,4 @@ Open `index.html` in any modern browser; no install is needed. It is hosted with
 
 ## Credits
 
-Charts use [uPlot](https://github.com/leeoniya/uPlot) (MIT).
+Charts use [uPlot](https://github.com/leeoniya/uPlot) (MIT). Joint tracking uses [MediaPipe Pose](https://github.com/google-ai-edge/mediapipe) (BlazePose, Apache-2.0), bundled in `vendor/mediapipe-pose`.

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Force Lab · Reflexive Eccentrics & Jump Analysis</title>
-<meta name="claude:search" content="A browser force plate analysis lab built around reflexive eccentric squats (drop landing). Drop in raw Kistler BioWare or CSV force files and it finds the release, free fall, braking, stick and hold phases and calculates Hawkin, VALD and Matt Jordan style metrics, braking signatures and load-response plots, as well as CMJ, squat jump, drop jump, drop landing, IMTP and rebound analysis. Clean black, white and safety-yellow lab design with shaded force-time curves.">
+<meta name="claude:search" content="A browser force plate analysis lab for reflexive eccentric squats, jumps and landings. Drop in raw Kistler BioWare or CSV force files and the trial video: it finds the release, free fall, braking, stick and hold phases, calculates Hawkin, VALD and Jordan style metrics, and plays the synced video beside the force trace with 2D joint angles. Compare trials and athletes with load-response plots. Clean black, white and safety-yellow lab design.">
 <meta name="description" content="Browser-based force plate analysis for reflexive eccentric squats (drop landing), CMJ, SJ, drop jumps, drop landings, IMTP and rebound jumps. Data never leaves your computer.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -33,10 +33,10 @@
 <div class="layout">
   <aside class="side">
     <label class="drop" id="drop">
-      <input type="file" id="fileInput" multiple accept=".txt,.csv,.tsv,.dat">
+      <input type="file" id="fileInput" multiple accept=".txt,.csv,.tsv,.dat,video/*,.mov,.mp4,.m4v,.webm">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 16V4m0 0-5 5m5-5 5 5M4 20h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <strong>Drop force files</strong>
-      <span>BioWare .txt · Hawkin / VALD / any CSV</span>
+      <span>BioWare .txt · Hawkin / VALD / any CSV · and the trial video</span>
     </label>
     <div id="athletes"></div>
     <div id="trialList" class="trial-list"></div>
@@ -95,10 +95,21 @@
               <div class="toggles" id="seriesToggles"></div>
             </div>
           </div>
-          <div id="chart"></div>
+          <div id="chartRow" class="chart-row">
+            <div id="videoCol" class="video-col" hidden></div>
+            <div class="chart-col">
+              <div id="chart"></div>
+              <div id="angleWrap" class="angle-wrap" hidden>
+                <div class="angle-head"><h4>Joint angles <span id="angleSide" class="muted"></span></h4><button id="btnAngles" class="small">Angles CSV</button></div>
+                <div id="angleChart"></div>
+                <div id="angleMoments"></div>
+              </div>
+            </div>
+          </div>
           <div class="panel-foot">
-            <span class="hint">Drag to zoom · double-click to reset · ← → to change trial</span>
+            <span class="hint" id="chartHint">Drag to zoom · double-click to reset · ← → to change trial</span>
             <span class="actions">
+              <label class="btn small" title="Add the video of this trial. It stays on this computer.">+ Video<input type="file" id="videoInput" accept="video/*,.mov,.mp4,.m4v,.webm" hidden></label>
               <button id="btnSetOnset" class="small" title="Click this, then click the chart where the movement starts">Set onset by hand</button>
               <button id="btnResetOnset" class="small" hidden>Reset onset</button>
               <button id="btnPng" class="small">PNG</button>
@@ -192,6 +203,7 @@
 
 <script src="vendor/uPlot.iife.min.js"></script>
 <script src="js/engine.js"></script>
+<script src="js/video.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
