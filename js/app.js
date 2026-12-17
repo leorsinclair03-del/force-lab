@@ -8,16 +8,16 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const FONT = '"Hanken Grotesk", system-ui, sans-serif';
 
-  const TYPES = ['RES', 'CMJ', 'SJ', 'DJ', 'DL', 'IMTP', 'RJ', 'Other'];
+  const TYPES = ['RES', 'AEL', 'CMJ', 'SJ', 'DJ', 'DL', 'IMTP', 'RJ', 'Other'];
   const PC = { release: '#7b61ff', freefall: '#a3a8b3', flight: '#a3a8b3', braking: '#e5484d', stick: '#12a594', hold: '#c9ccd2', unweight: '#7b61ff', propulsion: '#3e63dd', landing: '#8e4ec6', stab: '#12a594', impact: '#b4232a', reflex: '#f76b15', voluntary: '#ffb224' };
   const LIGHT = new Set(['hold', 'freefall', 'flight', 'voluntary']);
-  const EVENT_NAMES = { onset: 'Onset', takeoff: 'Take-off', touchdown: 'Touchdown', contact: 'Contact', peakNegVelocity: 'Peak −v', minDisplacement: 'v = 0', lowestPoint: 'v = 0', landingLow: 'v = 0', stop90: '90% stop', peakForce: 'Peak F', impactPeak: 'Impact', activePeak: 'Active peak', stable: 'Stable', end: 'End' };
-  const MAJOR_EVENTS = new Set(['onset', 'takeoff', 'touchdown', 'contact', 'stop90', 'lowestPoint', 'minDisplacement', 'landingLow', 'stable', 'activePeak', 'end', 'peakForce']);
+  const EVENT_NAMES = { onset: 'Onset', takeoff: 'Take-off', touchdown: 'Touchdown', contact: 'Contact', peakNegVelocity: 'Peak −v', minDisplacement: 'v = 0', lowestPoint: 'v = 0', landingLow: 'v = 0', stop90: '90% stop', peakForce: 'Peak F', impactPeak: 'Impact', activePeak: 'Active peak', stable: 'Stable', end: 'End', eccPeak: 'Ecc peak', releaseDip: 'Release dip', propPeak: 'Prop peak' };
+  const MAJOR_EVENTS = new Set(['releaseDip', 'onset', 'takeoff', 'touchdown', 'contact', 'stop90', 'lowestPoint', 'minDisplacement', 'landingLow', 'stable', 'activePeak', 'end', 'peakForce']);
   const RAMP = ['#ffb224', '#f76b15', '#e5484d', '#c2298a', '#7b61ff', '#3e63dd', '#12a594', '#16181d'];
   const SERIES_COL = { F: '#16181d', L: '#4f6bed', R: '#d6409f', v: '#0b7285', s: '#5c940d', P: '#b08800' };
   const BM_TYPES = new Set(['CMJ', 'SJ', 'DJ', 'DL', 'RJ']);
   // direction of "better" for change colouring (1 higher better, -1 lower better)
-  const DIR = { brakingPerformanceIndex: 1, timeTo90Stop: -1, impactPhase: -1, brakingCentroid: -1, brakingCentroidPct: -1, timeToStabilisation: -1, stickOscillations: -1, reboundHeight: -1, steadinessSD: -1,
+  const DIR = { aelmRSI: 1, aelRelEccPeak: 1, aelRelPropPeak: 1, aelEccRFD: 1, aelTakeoffVelocity: 1, weighSDpct: -1, plateRattle: -1, landingAsymSettle: -1, brakingPerformanceIndex: 1, timeTo90Stop: -1, impactPhase: -1, brakingCentroid: -1, brakingCentroidPct: -1, timeToStabilisation: -1, stickOscillations: -1, reboundHeight: -1, steadinessSD: -1,
     brakingFrontLoad50: 1, brakingFrontLoad100: 1, peakActiveBW: 1, peakActiveBrakingForce: 1, activeBrakingRFD: 1, verticalStiffness: 1, stoppingDistance: -1, avgDeceleration: 1,
     jumpHeight: 1, jumpHeightFT: 1, mRSI: 1, RSI: 1, RSI_TOV: 1, relBrakingNetImpulse: 1, brakingImpulseShare: 1, forceCentroidPct: -1, lateSpikeRatio: -1, deltaVmaxVto: -1, eccDecelRFD: 1,
     contactTime: -1, timeToTakeoff: -1, peakPropulsivePower: 1, relPeakPropulsivePower: 1, relPeakPropulsiveForce: 1, peakForce: 1, netPeakForce: 1, relNetPeakForce: 1, RFD100: 1, RFD200: 1,
@@ -62,6 +62,12 @@
     ['reflexWin', 'Reflex window end (ms)', 'number', 'Reflex share: impact window to this (100 ms; Komi 2000; Taube et al. 2012).'],
     ['ttsBandPct', 'Stabilisation band (% SW)', 'number', 'Hawkin: within 5% of system weight…'],
     ['ttsHold', 'Stabilisation hold (s)', 'number', '…for at least 1 s.'],
+    ['#', 'AEL jump fault checks', 'Each limit was set from one labelled bad trial against five good ones (Leo, 17 Dec 2026): adjust them as you collect more.'],
+    ['aelSwayPct', 'Swaying: weighing SD limit (% of start weight)', 'number', 'Good trials 0.20–0.42%, dumbbells swaying 1.16%.'],
+    ['aelEarlyMinPct', 'Early release: lowest unweighting force (% start)', 'number', 'Good 18–29%, early release 10%.'],
+    ['aelEarlyPushPct', 'Early release: push before the dip (% above start)', 'number', 'Good up to 4%, early release 7%.'],
+    ['aelRattleN', 'Vibration: rattle above 50 Hz (N)', 'number', 'Good 2–10 N, vibrating plate 17 N.'],
+    ['aelLandAsymPct', 'Bad landing: asymmetry 0.3–1 s after landing (%)', 'number', 'Good 4–29%, bad landing 71%.'],
     ['#', '10/5 rebound and pogo', ''],
     ['rsiDef', 'RSI definition', 'select:ft=Flight time ÷ contact time (Hawkin)|jh=Jump height ÷ contact time (Flanagan & Comyns 2008)', 'Both are always exported; this one drives the 10/5 score.'],
     ['rjMaxContact', 'Longest contact counted (s)', 'number', 'Longer contacts are not rebounds.'],
@@ -86,7 +92,7 @@
       contactThreshold: 20, useLake: true, lakeK: 5, lakeTrimMs: 30, minContactPeak: 100, integMethod: 'trapezoid',
       cmjPhaseModel: 'mcmahon', sjCMTolPct: 0, resIntegration: 'forward', stopPct: 90, zeroTol: 0.02, brakeEnd: 'low',
       impactWin: 50, reflexWin: 100, ttsBandPct: 5, ttsHold: 1, rsiDef: 'ft', rjMaxContact: 1.0,
-      imtpOnsetBackMs: 0, dropHeightCm: 0, phaseNames: Object.fromEntries(PHASE_KEYS.map(p => [p[0], p[1]])) };
+      imtpOnsetBackMs: 0, dropHeightCm: 0, aelSwayPct: 0.7, aelEarlyMinPct: 14, aelEarlyPushPct: 6, aelRattleN: 14, aelLandAsymPct: 50, phaseNames: Object.fromEntries(PHASE_KEYS.map(p => [p[0], p[1]])) };
   }
   function loadSettings() { try { const s = JSON.parse(localStorage.getItem(SETTINGS_KEY)); const d = defaultSettings(); if (s) { Object.assign(d, s); d.phaseNames = Object.assign(defaultSettings().phaseNames, s.phaseNames || {}); } return d; } catch (e) { return defaultSettings(); } }
   function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings)); } catch (e) { /* storage unavailable */ } }
@@ -97,6 +103,7 @@
       onsetDir: s.onsetDir, onsetThrType: s.onsetThrType, onsetSD: +s.onsetSD || 5, onsetPct: +s.onsetPct || 2.5, onsetAbs: +s.onsetAbs || 20,
       onsetBack: (+s.onsetBackMs || 0) / 1000, contactThreshold: +s.contactThreshold || 20, useLake: !!s.useLake, lakeK: +s.lakeK || 5,
       lakeTrim: (+s.lakeTrimMs >= 0 ? +s.lakeTrimMs : 30) / 1000, minContactPeak: +s.minContactPeak || 100, integMethod: s.integMethod,
+      aelSwayPct: +s.aelSwayPct || 0.7, aelEarlyMinPct: +s.aelEarlyMinPct || 14, aelEarlyPushPct: +s.aelEarlyPushPct || 6, aelRattleN: +s.aelRattleN || 14, aelLandAsymPct: +s.aelLandAsymPct || 50,
       cmjPhaseModel: s.cmjPhaseModel, sjCMTolerance: (+s.sjCMTolPct || 0) / 100, resIntegration: s.resIntegration,
       stopPct: +s.stopPct || 90, zeroTol: +s.zeroTol >= 0 ? +s.zeroTol : 0.02, brakeEnd: s.brakeEnd, impactWin: +s.impactWin || 50, reflexWin: +s.reflexWin || 100,
       ttsBand: (+s.ttsBandPct || 5) / 100, ttsHold: +s.ttsHold || 1, rsiDef: s.rsiDef, rjMaxContact: +s.rjMaxContact || 1.0,
@@ -225,6 +232,7 @@
 
   /* ---------------- sidebar ---------------- */
   function renderSide() {
+    renderPickBar();
     const ath = $('#athletes'); ath.innerHTML = '';
     Object.keys(state.athletes).forEach(name => {
       const n = state.trials.filter(t => t.meta.athlete === name).length;
@@ -247,11 +255,16 @@
       const rows = el('div', { class: 'trows' });
       ts.forEach(t => {
         const r = t.result || {};
-        const st = r.error ? '<span class="status err" title="' + esc(r.error) + '"></span>' : (r.warnings && r.warnings.length ? '<span class="status warn" title="' + esc(r.warnings.join(' ')) + '"></span>' : '');
+        const st = r.faults && r.faults.length ? '<span class="fault-tag" title="' + esc(r.faults.map(f => f[1]).join('. ')) + '">' + (r.faults.length > 1 ? r.faults.length + ' faults' : { sway: 'Sway', early: 'Early release', vibration: 'Vibration', landing: 'Landing' }[r.faults[0][0]] || 'Fault') + '</span>' : r.error ? '<span class="status err" title="' + esc(r.error) + '"></span>' : (r.warnings && r.warnings.length ? '<span class="status warn" title="' + esc(r.warnings.join(' ')) + '"></span>' : '');
         const kv = r.metrics && r.metrics[key] != null ? fmt(key, r.metrics[key]) + ' <small>' + esc(unit(key)) + '</small>' : '';
         const row = el('div', { class: 'trow' + (t.id === state.current ? ' active' : ''), title: t.meta.base });
         row.innerHTML = '<input type="checkbox" ' + (t.include ? 'checked' : '') + ' title="Include in Compare and Results" aria-label="Include ' + esc(t.meta.base) + '"><span class="nm">' + (t.meta.trial != null ? 'Trial ' + t.meta.trial : esc(t.meta.base)) + st + '</span><span class="kv">' + kv + '</span><button class="x" title="Remove" aria-label="Remove">×</button>';
-        row.addEventListener('click', e => { if (e.target.closest('input,button')) return; state.current = t.id; setTab('trial'); renderSide(); });
+        if (state.cmp.sel.includes(t.id)) row.classList.add('picked');
+        row.addEventListener('click', e => {
+          if (e.target.closest('input,button')) return;
+          if (e.metaKey || e.ctrlKey || e.shiftKey) { e.preventDefault(); pickForCompare(t); return; }
+          state.current = t.id; setTab('trial'); renderSide();
+        });
         row.querySelector('input').addEventListener('change', e => { t.include = e.target.checked; renderSide(); if (state.tab !== 'trial') setTab(state.tab); else renderTrial(); });
         row.querySelector('.x').addEventListener('click', () => { state.trials = state.trials.filter(x => x !== t); state.cmp.sel = state.cmp.sel.filter(id => id !== t.id); if (state.current === t.id) state.current = state.trials[0] ? state.trials[0].id : null; analyseAll(); renderAll(); });
         rows.appendChild(row);
@@ -636,11 +649,13 @@
     ['Propulsion', /^(avgPropulsive|peakPropulsive|relAvgPropulsive|relPeakPropulsive|propulsiveImpulse|propulsiveNetImpulse|relPropulsiveNetImpulse|p1|p2|impulseRatio|positive|sj|concImpulse100|relConcImpulse100)/],
     ['Isometric', /^(netPeakForce|relNetPeakForce|lengthOfPull|peakRFD20|netF|relF|imp\d|netImp\d|F\d|RFD\d)/],
     ['Rebound jumps', /^(numberOfJumps|peakRSI|avgRSI|top|peakJumpHeight|avgJumpHeight|avgContactTime|avgFlightTime|totalContactTime|totalFlightTime)/],
+    ['AEL: load, descent and release', /^(bodyWeightEnd|aelBodyMass|aelLoad|aelLoadPct|unweightMinForce|unweightMinPct|aelEcc|aelRelEcc|releaseDip|aelProp|aelRelProp|aelPeakRatio|aelTakeoffVelocity|aelmRSI|preDipPushPct)/],
+    ['Trial checks', /^(weighSDpct|plateRattle|landingAsymSettle)$/],
     ['Landing & stick', /^(peakLandingForce|relPeakLandingForce|landing|avgLandingForce|timeToStabilisation|stabilisationPhase|steadinessSD|avgStabilisationForce|rebound|stickOscillations)/]
   ];
   function groupMetrics(type, keys) {
     const out = new Map(), used = new Set();
-    const order = type === 'RES' || type === 'DL' ? [4, 5, 11, 2, 0, 1] : type === 'IMTP' ? [9, 0, 1] : type === 'RJ' ? [10, 0] : [3, 7, 8, 6, 11, 0, 1];
+    const order = type === 'AEL' ? [3, 11, 13, 12, 0, 1] : type === 'RES' || type === 'DL' ? [4, 5, 13, 2, 0, 1] : type === 'IMTP' ? [9, 0, 1] : type === 'RJ' ? [10, 0] : [3, 7, 8, 6, 13, 0, 1];
     order.forEach(gi => { const [name, re] = GROUPS[gi]; const ks = keys.filter(k => !used.has(k) && re.test(k)); ks.forEach(k => used.add(k)); if (ks.length) out.set(name, ks); });
     const rest = keys.filter(k => !used.has(k)); if (rest.length) out.set('Other', rest);
     return out;
@@ -656,7 +671,8 @@
   }
 
   /* ---------------- compare ---------------- */
-  const includedOf = type => state.trials.filter(t => t.include && t.meta.type === type && ok(t));
+  const includedOf = type => state.trials.filter(t => t.include && (type === '*' || t.meta.type === type) && ok(t));
+  const TYPE_LABEL = ty => ty === '*' ? 'All tests' : ty;
   const presentTypes = () => TYPES.filter(ty => state.trials.some(t => t.meta.type === ty));
   const ATH_COL = ['#16181d', '#e5484d', '#3e63dd', '#12a594', '#f76b15', '#7b61ff', '#c2298a', '#b08800'];
   const TRIAL_COL = ['#16181d', '#e5484d', '#3e63dd', '#12a594', '#f76b15', '#7b61ff', '#c2298a', '#b08800', '#0b7285', '#5c940d', '#ffb224', '#9a9ea6'];
@@ -669,7 +685,7 @@
   function compareSet() {
     const type = state.cmp.type, all = type ? includedOf(type) : [];
     if (modeIs('trials')) {
-      const ts = state.cmp.sel.filter(id => state.trials.some(t => t.id === id)).map(id => state.trials.find(t => t.id === id)).filter(t => t.meta.type === type && ok(t));
+      const ts = state.cmp.sel.filter(id => state.trials.some(t => t.id === id)).map(id => state.trials.find(t => t.id === id)).filter(t => (type === '*' || t.meta.type === type) && ok(t));
       const ids = ts.map(t => t.meta.base);
       return { trials: ts, order: makeOrder(ts, t => t.meta.base, g => ids.indexOf(g[0].meta.base), k => TRIAL_COL[Math.max(0, ids.indexOf(k)) % TRIAL_COL.length]) };
     }
@@ -685,8 +701,9 @@
 
   function renderCompare() {
     const types = presentTypes();
-    if (!state.cmp.type || !types.includes(state.cmp.type)) state.cmp.type = types[0] || null;
-    $('#cmpType').innerHTML = types.map(x => '<option' + (x === state.cmp.type ? ' selected' : '') + '>' + x + '</option>').join('');
+    const opts = modeIs('trials') && types.length > 1 ? ['*', ...types] : types;
+    if (!state.cmp.type || !opts.includes(state.cmp.type)) state.cmp.type = types[0] || null;
+    $('#cmpType').innerHTML = opts.map(x => '<option value="' + x + '"' + (x === state.cmp.type ? ' selected' : '') + '>' + (x === '*' ? 'All tests' : x) + '</option>').join('');
     document.querySelectorAll('#cmpMode button').forEach(b => { const on = b.dataset.mode === state.cmp.mode; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     document.querySelectorAll('#tab-compare [data-modes]').forEach(n => { n.hidden = !n.dataset.modes.split(' ').includes(state.cmp.mode); });
     const ofType = state.cmp.type ? includedOf(state.cmp.type) : [];
@@ -700,18 +717,19 @@
     if (modeIs('trials')) renderPicker();
     const set = compareSet(), trials = set.trials, order = set.order;
     const evs = new Set(); trials.forEach(t => Object.keys(t.result.events).forEach(e => evs.add(e)));
+    if (trials.length) [...evs].forEach(e => { if (!trials.every(t => t.result.events[e] != null)) evs.delete(e); });
     const pref = ['touchdown', 'contact', 'onset', 'takeoff', 'peakForce'];
     const evList = pref.filter(e => evs.has(e)).concat([...evs].filter(e => !pref.includes(e)));
     if (!evList.includes(state.cmp.align)) state.cmp.align = evList[0] || 'onset';
     $('#cmpAlign').innerHTML = evList.map(e => '<option value="' + e + '"' + (e === state.cmp.align ? ' selected' : '') + '>' + (EVENT_NAMES[e] || e) + '</option>').join('');
     $('#cmpUnit').value = state.cmp.unit; $('#cmpColour').value = state.cmp.colour; $('#cmpMean').checked = state.cmp.mean; $('#cmpRel').checked = state.cmp.rel;
     const keys = new Set(); (set.loadTrials || trials).forEach(t => Object.keys(t.result.metrics).forEach(k => { if (isFinite(t.result.metrics[k])) keys.add(k); }));
-    const head = (E.HEADLINE[state.cmp.type] || []).filter(k => keys.has(k));
+    const head = [...new Set((state.cmp.type === '*' ? [...new Set(trials.map(t => t.meta.type))] : [state.cmp.type]).flatMap(ty => E.HEADLINE[ty] || []))].filter(k => keys.has(k));
     if (!state.cmp.metric || !keys.has(state.cmp.metric)) state.cmp.metric = head[0] || [...keys][0];
     $('#cmpMetric').innerHTML = [...head, ...[...keys].filter(k => !head.includes(k)).sort((a, b) => label(a).localeCompare(label(b)))].map(k => '<option value="' + k + '"' + (k === state.cmp.metric ? ' selected' : '') + '>' + esc(label(k)) + (unit(k) ? ' (' + esc(unit(k)) + ')' : '') + '</option>').join('');
     drawCompareChart(trials, order);
     drawLoadResponse(set.loadTrials || trials, order);
-    const catchy = state.cmp.type === 'RES' || state.cmp.type === 'DL';
+    const catchy = trials.length ? trials.every(t => t.meta.type === 'RES' || t.meta.type === 'DL') : (state.cmp.type === 'RES' || state.cmp.type === 'DL');
     $('#catchMapPanel').hidden = !catchy; $('#sigPanel').hidden = !catchy;
     $('#sigTitle').textContent = 'Braking signature by ' + (modeIs('trials') ? 'trial' : modeIs('athletes') ? 'athlete' : 'condition');
     if (catchy) { drawCatchMap(trials, order); drawSigBars(trials, order); }
@@ -725,14 +743,15 @@
   // trial picker for "Pick trials": chips grouped by athlete · condition (· session)
   function renderPicker() {
     const box = $('#cmpPicker');
-    const ts = state.trials.filter(t => t.meta.type === state.cmp.type && ok(t));
+    const any = state.cmp.type === '*';
+    const ts = state.trials.filter(t => (any || t.meta.type === state.cmp.type) && ok(t));
     if (!ts.length) { box.innerHTML = '<p class="hint">No trials of this test.</p>'; return; }
-    const groups = new Map(); ts.forEach(t => { const k = groupName(t); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); });
+    const groups = new Map(); ts.forEach(t => { const k = (any ? t.meta.type + ' · ' : '') + groupName(t); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); });
     const sel = new Set(state.cmp.sel);
     box.innerHTML = [...groups.entries()].map(([g, list]) => {
       const allOn = list.every(t => sel.has(t.id));
       return '<div class="pick-row"><button class="pick-group' + (allOn ? ' on' : '') + '" data-group="' + esc(g) + '">' + esc(g) + '</button><span class="pick-chips">' +
-        list.map(t => '<button class="chipbtn' + (sel.has(t.id) ? ' on' : '') + '" data-id="' + t.id + '" title="' + esc(t.meta.base) + '">' + (t.meta.trial != null ? 'T' + t.meta.trial : esc(t.meta.base)) + (state.cmp.ref === t.id && sel.has(t.id) ? ' ★' : '') + '</button>').join('') + '</span></div>';
+        list.map(t => { const fl = t.result.faults && t.result.faults.length; return '<button class="chipbtn' + (sel.has(t.id) ? ' on' : '') + (fl ? ' faulty' : '') + '" data-id="' + t.id + '" title="' + esc(t.meta.base + (fl ? ' — ' + t.result.faults.map(f => f[1]).join('. ') : '')) + '">' + (t.meta.trial != null ? 'T' + t.meta.trial : esc(t.meta.base)) + (state.cmp.ref === t.id && sel.has(t.id) ? ' ★' : '') + '</button>'; }).join('') + '</span></div>';
     }).join('');
     box.querySelectorAll('.chipbtn').forEach(b => b.addEventListener('click', () => toggleSel(+b.dataset.id)));
     box.querySelectorAll('.pick-group').forEach(b => b.addEventListener('click', () => {
@@ -741,6 +760,27 @@
       else list.forEach(t => { if (!state.cmp.sel.includes(t.id)) state.cmp.sel.push(t.id); });
       renderCompare();
     }));
+  }
+  // Ctrl/⌘/Shift-click in the trial list: build a comparison of any trials, of any test
+  function pickForCompare(t) {
+    if (!ok(t)) return toast('That trial has an error, so it cannot be compared.');
+    const i = state.cmp.sel.indexOf(t.id);
+    if (i >= 0) state.cmp.sel.splice(i, 1); else state.cmp.sel.push(t.id);
+    if (!state.cmp.sel.includes(state.cmp.ref)) state.cmp.ref = state.cmp.sel[0] || null;
+    renderSide();
+  }
+  function renderPickBar() {
+    const bar = $('#pickBar'); if (!bar) return;
+    const sel = state.cmp.sel.map(id => state.trials.find(t => t.id === id)).filter(Boolean);
+    bar.hidden = !sel.length;
+    if (!sel.length) return;
+    bar.innerHTML = '<span><b>' + sel.length + '</b> picked</span><button class="small primary" id="pickGo">Compare</button><button class="link" id="pickClear">Clear</button>';
+    $('#pickGo').addEventListener('click', () => {
+      const tys = [...new Set(sel.map(t => t.meta.type))];
+      state.cmp.mode = 'trials'; state.cmp.type = tys.length > 1 ? '*' : tys[0];
+      setTab('compare');
+    });
+    $('#pickClear').addEventListener('click', () => { state.cmp.sel = []; state.cmp.ref = null; renderSide(); if (state.tab === 'compare') renderCompare(); });
   }
   function toggleSel(id) {
     const i = state.cmp.sel.indexOf(id);
@@ -779,6 +819,8 @@
     }, data, wrap);
   }
 
+  // enough decimals that neighbouring ticks never print the same number
+  function tickDp(lo, hi, yd) { const t = niceTicks(lo, hi, 5), st = t.length > 1 ? Math.abs(t[1] - t[0]) : 0; return Math.max(Math.max(0, yd - 1), st > 0 ? Math.min(3, Math.max(0, -Math.floor(Math.log10(st) + 1e-9))) : 0); }
   function drawLoadResponse(trials, order) {
     const box = $('#cmpLoad'), k = state.cmp.metric; box.innerHTML = '';
     if (!k || !trials.length) { box.innerHTML = '<p>' + (modeIs('trials') ? 'Pick trials above.' : 'No trials.') + '</p>'; return; }
@@ -802,7 +844,7 @@
     const xp = (xHi - xLo) * 0.08, yp = (yHi - yLo) * 0.15 || Math.abs(yHi) * 0.1 || 1; xLo -= xp; xHi += xp; yLo -= yp; yHi += yp;
     const X = v => sx(f, v, xLo, xHi), Y = v => sy(f, v, yLo, yHi), yd = rel ? 0 : dp(k);
     let s = '<svg viewBox="0 0 ' + f.W + ' ' + f.H + '" role="img" aria-label="Metric against load" font-family=\'' + FONT + '\' font-size="13">';
-    niceTicks(yLo, yHi, 5).forEach(v => { s += '<line x1="' + f.pad.l + '" x2="' + (f.W - f.pad.r) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#eeeeea"/>' + T(f.pad.l - 6, Y(v) + 4, fmtN(v, Math.max(0, yd - 1)) + (rel ? '%' : ''), ' text-anchor="end" fill="#6b7079"'); });
+    niceTicks(yLo, yHi, 5).forEach(v => { s += '<line x1="' + f.pad.l + '" x2="' + (f.W - f.pad.r) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#eeeeea"/>' + T(f.pad.l - 6, Y(v) + 4, fmtN(v, tickDp(yLo, yHi, yd)) + (rel ? '%' : ''), ' text-anchor="end" fill="#6b7079"'); });
     if (rel && yLo < 100 && yHi > 100) s += '<line x1="' + f.pad.l + '" x2="' + (f.W - f.pad.r) + '" y1="' + Y(100) + '" y2="' + Y(100) + '" stroke="#9a9ea6" stroke-dasharray="3 4"/>';
     niceTicks(xLo, xHi, 6).forEach(v => { s += T(X(v), f.H - f.pad.b + 16, fmtN(v, 0), ' text-anchor="middle" fill="#6b7079"'); });
     s += T(f.pad.l + f.iw / 2, f.H - 6, hasLoad ? 'External load (% body mass)' : 'System mass (kg)', ' text-anchor="middle" fill="#3b3f47" font-weight="600"');
@@ -962,15 +1004,17 @@
   function tableKeys(trials, all) {
     const keys = [], seen = new Set(), push = k => { if (!seen.has(k)) { seen.add(k); keys.push(k); } };
     if (all) { trials.forEach(t => Object.keys(t.result.metrics).forEach(push)); return keys; }
-    (E.HEADLINE[trials[0].meta.type] || []).forEach(push);
+    const tys = [...new Set(trials.map(t => t.meta.type))];
+    tys.forEach(ty => (E.HEADLINE[ty] || []).forEach(push));
     ['systemMass', 'externalLoadPct'].forEach(k => { if (trials.some(t => t.result.metrics[k] != null)) push(k); });
     const catchX = ['impactPhase', 'peakDownwardVelocity', 'flightTime', 'dropInitiationTime', 'stoppingDistance', 'avgDeceleration', 'shareImpact', 'shareReflex', 'shareVoluntary', 'impactActiveRatio', 'activeBrakingRFD', 'relImpactNetImpulse', 'eccentricWork', 'reboundHeight', 'stickOscillations', 'steadinessSD', 'brakingLoadShareL', 'asymImpactImpulse', 'integrationAgreement'];
     const extra = { RES: catchX, DL: catchX,
+      AEL: ['aelLoad', 'timeToTakeoff', 'unweightMinPct', 'aelEccRFD', 'releaseDipPct', 'aelRelPropPeak', 'aelPeakRatio', 'peakLandingForce', 'landingAsymSettle', 'weighSDpct', 'plateRattle'],
       CMJ: ['jumpHeightFT', 'timeToTakeoff', 'lateSpikeRatio', 'eccDecelRFD', 'relConcImpulse100', 'eccConcMeanForceRatio', 'brakingPhase', 'propulsivePhase', 'countermovementDepth', 'peakPropulsivePower', 'relPeakPropulsivePower', 'stiffness', 'asymBrakingImpulse', 'asymPropulsiveImpulse', 'peakLandingForce', 'timeToStabilisation'],
       SJ: ['jumpHeightFT', 'takeoffVelocity', 'deltaVmaxVto', 'avgPropulsiveForce', 'propulsiveNetImpulse', 'relPeakPropulsivePower', 'sjRFD100', 'p1p2Index', 'peakLandingForce', 'timeToStabilisation'],
       DJ: ['RSI_TOV', 'flightTime', 'contactVelocity', 'brakingPhase', 'propulsivePhase', 'brakingNetImpulse', 'propulsiveNetImpulse', 'stiffness', 'impactPeak', 'peakLandingForce'],
       IMTP: ['F50', 'F100', 'F150', 'F250', 'RFD50', 'RFD150', 'RFD250', 'imp100', 'imp200', 'timeToPeakForce', 'peakRFD20'], RJ: ['avgRSI', 'top3RSI', 'top5JumpHeight', 'top5ContactTime'] };
-    (extra[trials[0].meta.type] || []).forEach(k => { if (trials.some(t => t.result.metrics[k] != null)) push(k); });
+    tys.flatMap(ty => extra[ty] || []).forEach(k => { if (trials.some(t => t.result.metrics[k] != null)) push(k); });
     return keys;
   }
   const csvCell = v => { if (v == null) return ''; const s = String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
@@ -1046,6 +1090,11 @@
       '<li><b>Stu McMillan</b>: reflexive eccentrics train a rapid, instinctive response to eccentric loading. Measured here through brake timing: braking done by 50/100 ms, braking centroid, impact window shares, and impact : active ratio.</li>' +
       '<li><b>Anthony Donskov</b>: stiffness, force absorption and control, "emergency brakes", "be the statue". Measured here as vertical stiffness, stopping distance, average/peak deceleration, eccentric work, time to stabilisation, rebound after the catch, force oscillations and post-catch steadiness.</li></ul>' +
       '<p>Metrics without a published source are derived directly from the same force, velocity and displacement data and should be reported as such. Their reliability has not yet been established: check it in your own data (ICC, CV%) before relying on them.</p>' +
+      '<h3>AEL jump (dumbbells released at the bottom)</h3><ul>' +
+      '<li><b>Masses</b>: start weight (athlete + dumbbells) from the quiet stance before the movement; body weight from the last still second, after the dumbbells have gone. Load = the difference.</li>' +
+      '<li><b>No velocity integration</b>: the mass falls when the dumbbells leave the hands, and the force trace alone does not pin down when. On the pilot jumps, impulse and flight time agreed only if the mass changed 0.4–0.5 s before take-off, which no single release instant explains. So jump height and take-off velocity come from flight time (Linthorne 2001), and the descent and drive are described by force.</li>' +
+      '<li><b>Events</b>: unweighting minimum; eccentric peak; <i>release dip</i>, the lowest force between the eccentric and propulsive peaks (20 Hz copy of the trace), taken as where the dumbbells leave; propulsive peak; take-off; landing against body weight.</li>' +
+      '<li><b>Fault checks</b> (limits in Settings, each set from one labelled bad trial against five good ones, so treat them as a start): swaying = weighing SD over 0.7% of start weight; early release = unweighting minimum under 14% of start weight or a push over 6% above it before the dip; plate vibration = force above 50 Hz over 14 N SD from just before the eccentric peak to take-off; bad landing = mean |L − R| / (L + R) over 50% from 0.3 to 1.0 s after landing.</li></ul>' +
       '<h3>Video and joint angles</h3><ul>' +
       '<li><b>Matching</b>: a video you drop in is matched to the force file whose BioWare time stamp falls at the end of the video\'s recording time (iPhone creation date). Otherwise it goes on the trial you have open, with a warning if the times disagree.</li>' +
       '<li><b>Sync</b>: video time = force time + offset. Automatic: the onset of the loudest sound (2 ms RMS envelope, the first point within 15% of its rise) is taken as touchdown on the plate. Where a browser decodes AAC audio without trimming the encoder delay in the file\'s edit list, that delay is removed. Check it on the video; <i>Touchdown is here</i> and ±1 frame set it by hand. Sync can only be as precise as one frame (16.7 ms at 60 fps).</li>' +
@@ -1128,6 +1177,7 @@
   $('#cmpMetric').addEventListener('change', e => { state.cmp.metric = e.target.value; renderCompare(); });
   document.querySelectorAll('#cmpMode button').forEach(b => b.addEventListener('click', () => {
     state.cmp.mode = b.dataset.mode;
+    if (state.cmp.mode !== 'trials' && state.cmp.type === '*') state.cmp.type = null;
     if (b.dataset.mode === 'trials' && !state.cmp.sel.length) { const t = cur(); if (t && ok(t)) { state.cmp.type = t.meta.type; state.cmp.sel = siblings(t).map(x => x.id); state.cmp.ref = t.id; } }
     renderCompare();
   }));

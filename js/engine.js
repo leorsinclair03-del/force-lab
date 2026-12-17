@@ -14,6 +14,7 @@
   const G = 9.81;
 
   const DEFAULTS = {
+    aelSwayPct: 0.7, aelEarlyMinPct: 14, aelEarlyPushPct: 6, aelRattleN: 14, aelLandAsymPct: 50,
     g: G,
     weighWindow: 1.0,        // s
     onsetSD: 5,              // SD multiplier
@@ -172,6 +173,7 @@
 
   const TEST_KEYS = [
     { type: 'RES', re: /^(res|re|reflex|reflexive|rec|catch|dropcatch|drc|drop)$/i },
+    { type: 'AEL', re: /^(ael|aelcmj|aej|aelj)$/i },
     { type: 'CMJ', re: /^(cmj|cmja|cmjas|countermovement)$/i },
     { type: 'SJ', re: /^(sj|squatjump)$/i },
     { type: 'DJ', re: /^(dj|dropjump|rsi)$/i },
@@ -211,6 +213,7 @@
     if (!fl.length) return 'IMTP';
     const first = fl[0];
     const ft = (first.e - first.s) / fs;
+    if (ft > 0.2 && n - fl[fl.length - 1].e > fs) { const w0 = mean(F, 0, Math.min(n, fs)), w1 = mean(F, n - fs, n); if (w1 < 0.95 * w0) return 'AEL'; }
     const w = weigh(F, fs, Math.max(10, first.s - Math.round(0.6 * fs)), 1.0);
     const pre = F.slice(Math.max(0, first.s - Math.round(0.6 * fs)), first.s);
     let mn = Infinity, mx = -Infinity; for (const x of pre) { if (x < mn) mn = x; if (x > mx) mx = x; }
@@ -471,7 +474,7 @@
     type = type || classify(F, fs);
     ctx.type = type;
     try {
-      ({ CMJ: anCMJ, SJ: anSJ, DJ: anDJ, RES: anCatch, DL: anCatch, IMTP: anIMTP, RJ: anRJ }[type] || anFree)(ctx);
+      ({ AEL: anAEL, CMJ: anCMJ, SJ: anSJ, DJ: anDJ, RES: anCatch, DL: anCatch, IMTP: anIMTP, RJ: anRJ }[type] || anFree)(ctx);
     } catch (err) {
       ctx.error = err.message || String(err);
     }
@@ -626,6 +629,93 @@
       M.positiveImpulse = trapzFn(i => F[i] > SW ? F[i] : 0, i0, to, 1 / fs);
     }
     landingBlock(ctx, td, v);
+  }
+
+  /* ---------------- AEL countermovement jump: dumbbells held on the way down, released at the bottom ----------------
+     Mass changes when the dumbbells leave the hands, and the force trace alone does not say exactly when, so no
+     velocity is integrated: jump height comes from flight time, and the descent and drive are described by force. */
+  function anAEL(ctx) {
+    const { F, fs, S, n, g } = ctx, M = ctx.metrics;
+    const fl = detectFlights(ctx);
+    if (!fl.length) throw new Error('No flight phase found: check the trial or test type.');
+    const flight = fl.find(f => f.s > fs * 0.3) || fl[0];
+    const to = flight.s, td = flight.e < n ? flight.e : null;
+    const um = minIdx(F, Math.round(0.3 * fs), Math.max(Math.round(0.3 * fs) + 1, to - Math.round(0.05 * fs)));
+    const on = weighAndOnset(ctx, um - Math.round(0.3 * fs), um, 'Quiet stance with the dumbbells');
+    if (!on) throw new Error('Could not find movement onset.');
+    const i0 = on.idx, SW = ctx.SW;
+    // body weight: standing still without the dumbbells at the end
+    const we = weighEnd(F, fs, 1.0), BW = we.mean, mb = BW / g;
+    M.bodyWeightEnd = BW; M.aelBodyMass = mb; M.aelLoad = (SW - BW) / g; M.aelLoadPct = 100 * (SW - BW) / BW;
+    if (!(BW < 0.97 * SW)) ctx.warnings.push('The weight at the end is not lower than at the start, so the dumbbells did not leave the plate: is this an AEL trial?');
+    if (we.sd > Math.max(10, 0.015 * BW)) ctx.warnings.push('Not standing still in the final second (SD ' + we.sd.toFixed(1) + ' N), so body mass and the dumbbell load are less accurate.');
+    Object.assign(ctx.events, { onset: i0, takeoff: to, minForce: um });
+    // peaks on a 20 Hz copy: eccentric peak, the release dip, propulsive peak
+    const Fl = butterLowpass(F, fs, 20), prom = 0.04 * SW, pk = [];
+    for (let i = um + 2; i < to - 2; i++) {
+      if (!(Fl[i] >= Fl[i - 1] && Fl[i] > Fl[i + 1] && Fl[i] > SW)) continue;
+      let lo = Fl[i], j = i; while (j > um && Fl[j] <= Fl[i]) { lo = Math.min(lo, Fl[j]); j--; }
+      let lo2 = Fl[i], k = i; while (k < to && Fl[k] <= Fl[i]) { lo2 = Math.min(lo2, Fl[k]); k++; }
+      if (Fl[i] - Math.max(lo, lo2) >= prom || (k >= to && Fl[i] - lo >= prom)) pk.push(i);
+    }
+    const back = firstIdx(um, to, i => F[i] >= SW);
+    let p1 = null, p2 = null, dip = null;
+    if (pk.length >= 2) { p2 = pk[pk.length - 1]; p1 = pk[pk.length - 2]; dip = minIdx(Fl, p1, p2 + 1); }
+    else if (pk.length === 1) p1 = pk[0];
+    M.unweightMinForce = F[um]; M.unweightMinPct = 100 * F[um] / SW;
+    M.timeToTakeoff = (to - i0) / fs;
+    const ft = td ? (td - to) / fs : null;
+    M.flightTime = ft; M.jumpHeightFT = ft ? g * ft * ft / 8 : null;
+    M.aelTakeoffVelocity = ft ? g * ft / 2 : null;
+    M.aelmRSI = ft ? M.jumpHeightFT / M.timeToTakeoff : null;
+    if (back > 0) ctx.phases.push({ name: 'Unweighting', i0, i1: back, cls: 'unweight' });
+    if (p1 != null) {
+      const ep = dip != null ? maxIdx(F, um, dip + 1) : p1;
+      ctx.events.eccPeak = ep;
+      M.aelEccPeak = F[ep]; M.aelRelEccPeak = F[ep] / ctx.mass;
+      M.aelEccRFD = (F[ep] - F[um]) / Math.max(1 / fs, (ep - um) / fs);
+      M.aelEccPeakTime = (to - ep) / fs;
+    }
+    if (dip != null) {
+      ctx.events.releaseDip = dip;
+      const pp = maxIdx(F, dip, to);
+      ctx.events.propPeak = pp;
+      M.releaseDipForce = F[dip]; M.releaseDipPct = 100 * F[dip] / SW; M.releaseDipTime = (to - dip) / fs;
+      M.aelPropPeak = F[pp]; M.aelRelPropPeak = F[pp] / mb;
+      M.aelPeakRatio = 100 * M.aelEccPeak / M.aelPropPeak;
+      if (back > 0 && back < dip) ctx.phases.push({ name: 'Braking', i0: back, i1: dip, cls: 'braking' });
+      ctx.phases.push({ name: 'Propulsion', i0: dip, i1: to, cls: 'propulsion' });
+    } else {
+      ctx.warnings.push('No release dip between an eccentric and a propulsive force peak: the dumbbells may have left the hands early or late. Check the trial.');
+      if (back > 0) ctx.phases.push({ name: 'Braking and propulsion', i0: back, i1: to, cls: 'braking' });
+    }
+    if (td != null) ctx.phases.push({ name: 'Flight', i0: to, i1: td, cls: 'flight' });
+    // landing against body weight (the dumbbells are gone)
+    const keepSW = ctx.SW, keepM = ctx.mass;
+    ctx.SW = BW; ctx.mass = mb;
+    landingBlock(ctx, td, null);
+    ctx.SW = keepSW; ctx.mass = keepM;
+    if (td != null && ctx.L) {
+      const a = Math.min(n, td + Math.round(0.3 * fs)), b = Math.min(n, td + Math.round(1.0 * fs));
+      let s = 0, c = 0; for (let i = a; i < b; i++) { const tot = ctx.L[i] + ctx.R[i]; if (tot > 50) { s += Math.abs(ctx.L[i] - ctx.R[i]) / tot; c++; } }
+      if (c) M.landingAsymSettle = 100 * s / c;
+    }
+    // fault checks, each tuned on one labelled bad AEL trial against five good ones (Leo, Dec 2026); thresholds in DEFAULTS
+    M.weighSDpct = 100 * ctx.SWsd / SW;
+    if (p1 != null) {
+      const pkI = ctx.events.eccPeak, a = Math.max(0, pkI - Math.round(0.1 * fs)), b = to - Math.round(0.02 * fs);
+      const Fh = butterLowpass(F, fs, 50); let s2 = 0, c2 = 0; const mres = (() => { let m = 0; for (let i = a; i < b; i++) m += F[i] - Fh[i]; return m / Math.max(1, b - a); })();
+      for (let i = a; i < b; i++) { const r = F[i] - Fh[i] - mres; s2 += r * r; c2++; }
+      M.plateRattle = Math.sqrt(s2 / Math.max(1, c2 - 1));
+    }
+    let preMax = -Infinity; for (let i = i0; i < um; i++) if (F[i] > preMax) preMax = F[i];
+    M.preDipPushPct = 100 * (preMax / SW - 1);
+    const faults = ctx.faults = [];
+    if (M.weighSDpct > S.aelSwayPct) faults.push(['sway', 'Dumbbells or body moving before the jump (weighing SD ' + M.weighSDpct.toFixed(2) + '% of start weight, limit ' + S.aelSwayPct + '%)']);
+    if (M.unweightMinPct < S.aelEarlyMinPct || M.preDipPushPct > S.aelEarlyPushPct) faults.push(['early', 'Dumbbells released early? ' + (M.unweightMinPct < S.aelEarlyMinPct ? 'Force fell to ' + M.unweightMinPct.toFixed(0) + '% of start weight in the unweighting (limit ' + S.aelEarlyMinPct + '%)' : '') + (M.unweightMinPct < S.aelEarlyMinPct && M.preDipPushPct > S.aelEarlyPushPct ? ', after ' : '') + (M.preDipPushPct > S.aelEarlyPushPct ? 'a ' + M.preDipPushPct.toFixed(0) + '% push above start weight before the dip (limit ' + S.aelEarlyPushPct + '%)' : '')]);
+    if (M.plateRattle > S.aelRattleN) faults.push(['vibration', 'Plate vibrating during the drive (' + M.plateRattle.toFixed(1) + ' N above 50 Hz, limit ' + S.aelRattleN + ' N): dumbbells touching the plate?']);
+    if (M.landingAsymSettle > S.aelLandAsymPct) faults.push(['landing', 'Uneven landing: one plate carried most of the weight (' + M.landingAsymSettle.toFixed(0) + '% mean asymmetry 0.3–1.0 s after landing, limit ' + S.aelLandAsymPct + '%)']);
+    faults.forEach(f => ctx.warnings.push('Fault check: ' + f[1] + '.'));
   }
 
   function brakingMetrics(ctx, b, i0, i1, pre) {
@@ -1143,6 +1233,28 @@
   /* ------------------------------------------------------------------ */
   const H = 'Hawkin Dynamics metric database', MC18 = 'McMahon et al. (2018)', V = 'VALD ForceDecks';
   const MD = {
+    bodyWeightEnd: ['Body weight (after release)', 'N', 0, 'Mean force over the last 1 s, standing still without the dumbbells.', ''],
+    aelBodyMass: ['Body mass (after release)', 'kg', 1, 'Body weight after release / g.', ''],
+    aelLoad: ['Dumbbell load', 'kg', 1, '(Start weight − end weight) / g.', ''],
+    aelLoadPct: ['Dumbbell load', '% BM', 1, 'Dumbbell load as a percentage of body mass.', ''],
+    unweightMinForce: ['Minimum force in unweighting', 'N', 0, 'Lowest force before the eccentric rise.', MC18],
+    unweightMinPct: ['Minimum force in unweighting', '% start', 1, 'Lowest force before the eccentric rise, as % of start weight (with dumbbells).', ''],
+    aelEccPeak: ['Peak eccentric force', 'N', 0, 'Highest force before the release dip, with the dumbbells held.', ''],
+    aelRelEccPeak: ['Peak eccentric force', 'N/kg', 2, 'Peak eccentric force / system mass (body + dumbbells).', ''],
+    aelEccRFD: ['Eccentric RFD', 'N/s', 0, 'Rise from the unweighting minimum to the eccentric peak.', ''],
+    aelEccPeakTime: ['Eccentric peak before take-off', 'ms', 0, 'Time from the eccentric force peak to take-off.', ''],
+    releaseDipForce: ['Force at the release dip', 'N', 0, 'Lowest force between the eccentric and propulsive peaks, where the dumbbells leave the hands.', ''],
+    releaseDipPct: ['Force at the release dip', '% start', 1, 'Release dip force as % of start weight.', ''],
+    releaseDipTime: ['Release dip before take-off', 'ms', 0, 'Time from the release dip to take-off: how long the drive is without the dumbbells.', ''],
+    aelPropPeak: ['Peak propulsive force', 'N', 0, 'Highest force from the release dip to take-off (body only).', ''],
+    aelRelPropPeak: ['Peak propulsive force', 'N/kg', 2, 'Peak propulsive force / body mass after release.', ''],
+    aelPeakRatio: ['Eccentric : propulsive peak', '%', 1, 'Peak eccentric force / peak propulsive force × 100.', ''],
+    aelTakeoffVelocity: ['Take-off velocity (flight time)', 'm/s', 2, 'g · flight time / 2. Mass changes at release, so no impulse method.', 'Linthorne (2001)'],
+    aelmRSI: ['mRSI (flight time)', '', 2, 'Jump height from flight time / time to take-off.', 'Ebben & Petushek (2010)'],
+    landingAsymSettle: ['Landing asymmetry, settling', '%', 1, 'Mean |L − R| / (L + R) from 0.3 to 1.0 s after landing.', ''],
+    weighSDpct: ['Weighing SD', '% start', 2, 'SD of force while weighing, as % of start weight: dumbbells swaying shows here.', ''],
+    plateRattle: ['Plate rattle', 'N', 1, 'SD of force above 50 Hz from 100 ms before the eccentric peak to 20 ms before take-off.', ''],
+    preDipPushPct: ['Push before the dip', '% start', 1, 'Highest force between onset and the unweighting minimum, above start weight.', ''],
     systemWeight: ['System weight', 'N', 0, 'Mean vertical force over the quietest 1 s before the movement (athlete + any load).', MC18],
     systemMass: ['System mass', 'kg', 1, 'System weight / g (9.81 m/s²).', MC18],
     weighSD: ['Weighing SD', 'N', 1, 'SD of force during the weighing window; used for the 5 SD onset threshold.', 'Owen et al. (2014)'],
@@ -1349,6 +1461,7 @@
   const HEADLINE = {
     RES: ['brakingPerformanceIndex', 'timeTo90Stop', 'contactVelocity', 'brakingFrontLoad100', 'brakingCentroid', 'timeToStabilisation'],
     DL: ['brakingPerformanceIndex', 'timeTo90Stop', 'contactVelocity', 'brakingFrontLoad100', 'brakingCentroid', 'timeToStabilisation'],
+    AEL: ['jumpHeightFT', 'aelmRSI', 'aelLoadPct', 'aelRelEccPeak', 'releaseDipTime', 'timeToStabilisation'],
     CMJ: ['jumpHeight', 'mRSI', 'relBrakingNetImpulse', 'brakingImpulseShare', 'forceCentroidPct', 'deltaVmaxVto'],
     SJ: ['jumpHeight', 'peakPropulsivePower', 'relPeakPropulsiveForce', 'timeToTakeoff', 'preJumpDip', 'asymPropulsiveImpulse'],
     DJ: ['RSI', 'contactTime', 'jumpHeight', 'dropHeight', 'peakBrakingForce', 'springLikeCorrelation'],
@@ -1357,7 +1470,7 @@
     Other: ['peakForce', 'avgForce', 'sdForce']
   };
 
-  const TEST_NAMES = { RES: 'Reflexive eccentric squat', CMJ: 'Countermovement jump', SJ: 'Squat jump', DJ: 'Drop jump', DL: 'Drop landing', IMTP: 'Isometric (IMTP / ISQ)', RJ: 'Multi rebound (10/5, pogo)', Other: 'Free run / other' };
+  const TEST_NAMES = { RES: 'Reflexive eccentric squat', AEL: 'AEL jump (dumbbell release)', CMJ: 'Countermovement jump', SJ: 'Squat jump', DJ: 'Drop jump', DL: 'Drop landing', IMTP: 'Isometric (IMTP / ISQ)', RJ: 'Multi rebound (10/5, pogo)', Other: 'Free run / other' };
 
   const REFERENCES = [
     'Bazarevsky, V., Grishchenko, I., Raveendran, K., Zhu, T., Zhang, F., & Grundmann, M. (2020). BlazePose: On-device real-time body pose tracking. arXiv:2006.10204.',

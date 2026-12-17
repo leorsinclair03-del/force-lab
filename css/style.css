@@ -321,3 +321,13 @@ table.moments tbody tr { cursor: pointer; }
 table.moments tbody tr:hover, table.moments tbody tr:focus-visible { background: #fffbd6; outline: none; }
 table.moments td.low { color: #8a5300; }
 #angleMoments .note { font-size: 12.5px; color: var(--muted); margin: 6px 0 0; }
+.fault-tag { flex: none; font-size: 11px; font-weight: 700; color: #fff; background: #c42b1c; border-radius: 6px; padding: 1px 6px; white-space: nowrap; }
+.pick-group.on { color: var(--ink); }
+.chipbtn.faulty { border-color: #c42b1c; box-shadow: inset 0 -3px 0 #c42b1c; }
+.chipbtn.faulty.on { box-shadow: inset 0 -3px 0 #ff8a7a; }
+.trow.picked { box-shadow: inset 4px 0 0 var(--accent); background: #fffbd6; }
+.pick-bar { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 10px; background: var(--ink); color: #fff; border-radius: 10px; padding: 8px 10px; margin: 0 0 10px; font-size: 13.5px; }
+.pick-bar[hidden] { display: none; }
+.pick-bar span { flex: 1; }
+.pick-bar .link { color: #fff; }
+.pick-bar button.primary, .pick-bar button.primary:hover { background: var(--accent); color: var(--ink); border-color: var(--accent); }
