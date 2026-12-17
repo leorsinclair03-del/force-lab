@@ -124,6 +124,7 @@
       if (m && m.t !== t) warn = 'Its recording time matches ' + m.t.meta.base + ' (saved ' + clock(plateWall(m.t)) + ') better than this trial.';
       else if (wall && pw != null && !m) warn = 'The video and this trial were recorded ' + Math.round(Math.abs(pw - wall.wall) / 1000) + ' s apart: check it is the right trial.';
       attach(t, file, url, buf, { note, warn, matched: !!(m && m.t === t), box });
+      if (opts.quiet) { if (FL.cur() === t) FL.redraw(); continue; }
       if (!opts.target && m) FL.toast(file.name + ' matched to ' + t.meta.base + ' by recording time.', 5000);
       else if (warn) FL.toast(warn, 7000);
       FL.select(t);

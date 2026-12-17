@@ -183,11 +183,22 @@
       const man = await (await fetch('demo/manifest.json')).json();
       const files = await Promise.all(man.files.map(async f => { const r = await fetch('demo/' + encodeURIComponent(f)); if (!r.ok) throw new Error(f); return new File([await r.text()], f, { type: 'text/plain' }); }));
       const fresh = files.filter(f => !state.trials.some(t => t.filename === f.name));
-      if (!fresh.length) return toast('The demo session is already loaded.');
+      // demo videos: fetched after the force files, attached to their trial
+      const addVideos = async () => {
+        for (const v of man.videos || []) {
+          const t = state.trials.find(x => x.meta.base === v.trial);
+          if (!t || t.video) continue;
+          try { const r = await fetch('demo/' + encodeURIComponent(v.file)); if (!r.ok) throw new Error(v.file); FV.addFiles([new File([await r.blob()], v.file, { type: 'video/mp4' })], { target: t, quiet: true }); }
+          catch (e) { toast('Could not load the demo video ' + v.file + '.', 6000); }
+        }
+      };
+      if (!fresh.length) { await addVideos(); return toast('The demo session is already loaded.'); }
       handleFiles(fresh, () => {
-        const t = state.trials.find(x => x.meta.type === 'RES' && /DROP/.test(x.meta.condition)) || state.trials.find(x => x.meta.type === 'RES');
+        const vt = (man.videos || [])[0] && state.trials.find(x => x.meta.base === man.videos[0].trial);
+        const t = vt || state.trials.find(x => x.meta.type === 'RES' && /DROP/.test(x.meta.condition)) || state.trials.find(x => x.meta.type === 'RES');
         if (t) { state.current = t.id; setTab('trial'); renderSide(); }
         toast(man.note, 6000);
+        addVideos();
       });
     } catch (e) { toast('Could not load the demo files. The demo works on the hosted page, not when index.html is opened straight from disk.', 7000); }
   }

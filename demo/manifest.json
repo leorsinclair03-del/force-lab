@@ -1,6 +1,6 @@
 {
  "title": "Pilot sessions: Leo and Mya",
- "note": "Real Kistler BioWare exports (2 plates, 1000 Hz). Leo, 11 Dec 2026: reflexive eccentric squats at bodyweight and 20/40/60/80% body-mass load, plus CMJ, squat jumps and pogo hops. Leo and Mya, 14 Dec 2026: reflexive squats at bodyweight and with load (Mya at 20/40/60%). Leo, 17 Dec 2026: AEL jumps (dumbbells released at the bottom) at 20/30/40% body mass, plus four deliberately bad AEL jumps named for their fault (bad landing, dumbbells swaying, early release, plate vibration), and five CMJs.",
+ "note": "Real Kistler BioWare exports (2 plates, 1000 Hz). Leo, 11 Dec 2026: reflexive eccentric squats at bodyweight and 20/40/60/80% body-mass load, plus CMJ, squat jumps and pogo hops. Leo and Mya, 14 Dec 2026: reflexive squats at bodyweight and with load (Mya at 20/40/60%). Leo, 17 Dec 2026: AEL jumps (dumbbells released at the bottom) at 20/30/40% body mass, plus four deliberately bad AEL jumps named for their fault (bad landing, dumbbells swaying, early release, plate vibration), and five CMJs. Mya_DROP_60_1 comes with its video.",
  "files": [
   "Leo_AEL_20_1.txt",
   "Leo_AEL_20_2.txt",
@@ -56,5 +56,11 @@
   "Mya_DROP_40_3.txt",
   "Mya_DROP_60_1.txt",
   "Mya_DROP_60_2.txt"
+ ],
+ "videos": [
+  {
+   "file": "Mya_DROP_60_1.mp4",
+   "trial": "Mya_DROP_60_1"
+  }
  ]
 }
