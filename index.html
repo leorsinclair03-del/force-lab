@@ -9,8 +9,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="vendor/uPlot.min.css?v=20261217b">
-<link rel="stylesheet" href="css/style.css?v=20261217b">
+<link rel="stylesheet" href="vendor/uPlot.min.css?v=20261217c">
+<link rel="stylesheet" href="css/style.css?v=20261217c">
 </head>
 <body>
 <header class="top">
@@ -143,6 +143,10 @@
         <label data-modes="condition">Colour by <select id="cmpColour"><option value="condition">Condition</option><option value="trial">Trial</option><option value="athlete">Athlete</option></select></label>
         <label class="check" data-modes="condition athletes"><input type="checkbox" id="cmpMean" checked> Group means</label>
       </div>
+      <section class="panel" id="cmpCondPanel" data-modes="condition">
+        <div class="panel-head"><h3>Conditions to compare</h3><span class="hint">Click a condition to add or leave it out. ★ = the one the others are measured against.</span></div>
+        <div id="cmpCondPicker"></div>
+      </section>
       <section class="panel" id="cmpPickerPanel" data-modes="trials">
         <div class="panel-head"><h3>Trials to compare</h3><span class="hint">Click trials to add or remove them; click a group to toggle all of it. ★ = reference.</span><button id="cmpClear" class="small">Clear</button></div>
         <div id="cmpPicker"></div>
@@ -203,9 +207,9 @@
 
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="vendor/uPlot.iife.min.js?v=20261217b"></script>
-<script src="js/engine.js?v=20261217b"></script>
-<script src="js/video.js?v=20261217b"></script>
-<script src="js/app.js?v=20261217b"></script>
+<script src="vendor/uPlot.iife.min.js?v=20261217c"></script>
+<script src="js/engine.js?v=20261217c"></script>
+<script src="js/video.js?v=20261217c"></script>
+<script src="js/app.js?v=20261217c"></script>
 </body>
 </html>

@@ -331,3 +331,8 @@ table.moments td.low { color: #8a5300; }
 .pick-bar span { flex: 1; }
 .pick-bar .link { color: #fff; }
 .pick-bar button.primary, .pick-bar button.primary:hover { background: var(--accent); color: var(--ink); border-color: var(--accent); }
+#cmpCondPicker .pick-chips { gap: 8px; }
+.cond-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; font-size: 13px; }
+.cond-tools select { font-size: 13px; padding: 5px 8px; }
+td.ref-cond { cursor: pointer; }
+tr.is-ref-row td { background: #fffbd6; }

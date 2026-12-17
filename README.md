@@ -117,6 +117,10 @@ Name files `Athlete_AEL_Load_Trial` (e.g. `Leo_AEL_20_1`). A jump whose weight a
 - The **release dip** is the lowest force between the eccentric and propulsive peaks. Metrics include the unweighting minimum, eccentric peak and RFD, release dip timing, propulsive peak, mRSI (flight time) and landing.
 - **Fault checks**: swaying, early release, plate vibration and bad landing. They show as a red tag in the trial list, a warning on the trial and a red mark in Compare's picker. Limits are in Settings; each was set from one labelled bad trial (Leo, 17 Dec 2026), so adjust them as you collect more.
 
+## Comparing conditions
+
+**Compare → By condition**: click the condition chips to choose which to include. **All tests** lets you mix them, e.g. AEL 20 vs AEL 40 vs CMJ. Pick the one to **compare against**, or click a row in the table. Each other condition shows its mean ± SD, the difference from the reference (Δ, %) and Cohen's d with the pooled SD. Mean traces overlay at the event you align on.
+
 ## Comparing any trials
 
 In **Compare → Pick trials**, or by **Ctrl/⌘- or Shift-clicking** trials in the list and pressing **Compare**, pick any trials, of any test. Traces overlay aligned at any event they all share (take-off for jumps). The table shows each metric against the reference trial.

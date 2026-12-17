@@ -81,7 +81,7 @@
     trials: [], athletes: {}, current: null, tab: 'trial', yUnit: 'N',
     show: { F: true, L: false, R: false, v: true, s: false, P: false },
     settings: loadSettings(), picking: false,
-    cmp: { type: null, align: 'touchdown', unit: 'BW', colour: 'condition', mean: true, metric: null, mode: 'condition', sel: [], ref: null, band: 'all', session: 'all', refAthlete: null, rel: false },
+    cmp: { type: null, align: 'touchdown', unit: 'BW', colour: 'condition', mean: true, metric: null, mode: 'condition', sel: [], ref: null, band: 'all', session: 'all', refAthlete: null, rel: false, condOff: [], condRef: null },
     tbl: { type: null, all: false }
   };
   let chart = null, cmpChart = null, idSeq = 1;
@@ -231,7 +231,9 @@
     const keys = [...m.keys()].sort((a, b) => { const va = sortVal(m.get(a)), vb = sortVal(m.get(b)); return (va == null ? 1e6 : va) - (vb == null ? 1e6 : vb) || a.localeCompare(b); });
     return { groups: m, keys, keyOf, colour: colourOf || (k => RAMP[Math.max(0, keys.indexOf(k)) % RAMP.length]) };
   }
-  function conditionOrder(trials) { return makeOrder(trials, groupName, ts => mean(ts.map(loadOf))); }
+  // a condition across tests carries its test ("AEL · Leo · 20") when Compare shows all tests
+  const cmpCondKey = t => (state.cmp && state.cmp.type === '*' ? t.meta.type + ' · ' : '') + groupName(t);
+  function conditionOrder(trials) { return makeOrder(trials, cmpCondKey, ts => mean(ts.map(loadOf))); }
   function mean(a) { const v = a.filter(x => x != null && isFinite(x)); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; }
   function median(a) { const v = a.filter(x => x != null && isFinite(x)).sort((x, y) => x - y); return v.length ? v[Math.floor(v.length / 2)] : null; }
   function stats(vals) {
@@ -707,12 +709,13 @@
       if (state.cmp.band !== 'all') ts = ts.filter(t => bandOf(t) === +state.cmp.band);
       return { trials: ts, loadTrials, order: makeOrder(ts, t => t.meta.athlete, () => 0, athleteColour) };
     }
-    return { trials: all, order: conditionOrder(all) };
+    const on = all.filter(t => !state.cmp.condOff.includes(cmpCondKey(t)));
+    return { trials: on, order: conditionOrder(on) };
   }
 
   function renderCompare() {
     const types = presentTypes();
-    const opts = modeIs('trials') && types.length > 1 ? ['*', ...types] : types;
+    const opts = (modeIs('trials') || modeIs('condition')) && types.length > 1 ? ['*', ...types] : types;
     if (!state.cmp.type || !opts.includes(state.cmp.type)) state.cmp.type = types[0] || null;
     $('#cmpType').innerHTML = opts.map(x => '<option value="' + x + '"' + (x === state.cmp.type ? ' selected' : '') + '>' + (x === '*' ? 'All tests' : x) + '</option>').join('');
     document.querySelectorAll('#cmpMode button').forEach(b => { const on = b.dataset.mode === state.cmp.mode; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
@@ -726,6 +729,7 @@
     if (state.cmp.session !== 'all' && !sess.some(e => e[0] === state.cmp.session)) state.cmp.session = 'all';
     $('#cmpSession').innerHTML = '<option value="all">All sessions</option>' + sess.map(([k, l]) => '<option value="' + k + '"' + (k === state.cmp.session ? ' selected' : '') + '>' + esc(l) + '</option>').join('');
     if (modeIs('trials')) renderPicker();
+    if (modeIs('condition')) renderCondPicker();
     const set = compareSet(), trials = set.trials, order = set.order;
     const evs = new Set(); trials.forEach(t => Object.keys(t.result.events).forEach(e => evs.add(e)));
     if (trials.length) [...evs].forEach(e => { if (!trials.every(t => t.result.events[e] != null)) evs.delete(e); });
@@ -793,6 +797,25 @@
     });
     $('#pickClear').addEventListener('click', () => { state.cmp.sel = []; state.cmp.ref = null; renderSide(); if (state.tab === 'compare') renderCompare(); });
   }
+  // "By condition": choose the conditions, and which one the others are measured against
+  function renderCondPicker() {
+    const box = $('#cmpCondPicker'); if (!box) return;
+    const all = includedOf(state.cmp.type), order = conditionOrder(all), off = new Set(state.cmp.condOff);
+    if (!order.keys.length) { box.innerHTML = '<p class="hint">No trials of this test.</p>'; return; }
+    const onKeys = order.keys.filter(k => !off.has(k));
+    if (!onKeys.includes(state.cmp.condRef)) state.cmp.condRef = onKeys[0] || null;
+    box.innerHTML = '<div class="pick-chips">' + order.keys.map(k => '<button class="chipbtn' + (off.has(k) ? '' : ' on') + '" data-k="' + esc(k) + '" title="' + esc(off.has(k) ? 'Add to the comparison' : 'Leave out') + '">' + esc(k) + ' <span class="hint">n ' + order.groups.get(k).length + '</span>' + (k === state.cmp.condRef ? ' ★' : '') + '</button>').join('') + '</div>' +
+      '<div class="cond-tools"><label>Compare against <select id="cmpCondRef">' + onKeys.map(k => '<option' + (k === state.cmp.condRef ? ' selected' : '') + '>' + esc(k) + '</option>').join('') + '</select></label>' +
+      '<button class="link" id="condAll">All</button> · <button class="link" id="condNone">None</button></div>';
+    box.querySelectorAll('.chipbtn').forEach(b => b.addEventListener('click', () => {
+      const k = b.dataset.k, i = state.cmp.condOff.indexOf(k);
+      if (i >= 0) state.cmp.condOff.splice(i, 1); else state.cmp.condOff.push(k);
+      renderCompare();
+    }));
+    const r = $('#cmpCondRef'); if (r) r.addEventListener('change', e => { state.cmp.condRef = e.target.value; renderCompare(); });
+    $('#condAll').addEventListener('click', () => { state.cmp.condOff = []; renderCompare(); });
+    $('#condNone').addEventListener('click', () => { state.cmp.condOff = order.keys.slice(); renderCompare(); });
+  }
   function toggleSel(id) {
     const i = state.cmp.sel.indexOf(id);
     if (i >= 0) state.cmp.sel.splice(i, 1); else state.cmp.sel.push(id);
@@ -801,7 +824,7 @@
   }
   function colourFor(t, order) {
     if (!modeIs('condition')) return order.colour(order.keyOf(t));
-    if (state.cmp.colour === 'condition') return order.colour(groupName(t));
+    if (state.cmp.colour === 'condition') return order.colour(cmpCondKey(t));
     if (state.cmp.colour === 'athlete') return athleteColour(t.meta.athlete);
     const keys = state.trials.map(x => x.meta.base);
     return RAMP[keys.indexOf(t.meta.base) % RAMP.length];
@@ -979,19 +1002,33 @@
   function renderSummary(trials, order) {
     const box = $('#cmpSummary');
     if (!trials.length) { box.innerHTML = ''; return; }
-    const keys = (E.HEADLINE[state.cmp.type] || []).slice();
+    const keys = [...new Set([...new Set(trials.map(t => t.meta.type))].flatMap(ty => E.HEADLINE[ty] || []))];
     if (state.cmp.metric && !keys.includes(state.cmp.metric)) keys.push(state.cmp.metric);
-    ['externalLoadPct'].forEach(k => { if (trials.some(t => t.result.metrics[k] != null) && !keys.includes(k)) keys.unshift(k); });
+    ['externalLoadPct', 'aelLoadPct'].forEach(k => { if (trials.some(t => t.result.metrics[k] != null) && !keys.includes(k)) keys.unshift(k); });
+    if (!order.keys.includes(state.cmp.condRef)) state.cmp.condRef = order.keys[0];
+    const refK = order.keys.length > 1 ? state.cmp.condRef : null;
+    const st = (g, k) => stats(order.groups.get(g).map(t => num(k, t.result.metrics[k])));
     let h = '<div class="table-scroll"><table class="data"><tr><th class="l">Athlete · condition</th><th>n</th>' + keys.map(k => '<th title="' + esc(E.MD[k] ? E.MD[k][3] : '') + '">' + esc(label(k)) + '<br><span class="hint">' + esc(unit(k)) + '</span></th>').join('') + '</tr>';
     order.keys.forEach(g => {
       const ts = order.groups.get(g);
-      h += '<tr><td class="l"><i class="swatch" style="background:' + order.colour(g) + '"></i>' + esc(g) + '</td><td>' + ts.length + '</td>' + keys.map(k => {
-        const st = stats(ts.map(t => num(k, t.result.metrics[k]))); if (!st) return '<td>–</td>';
-        const cv = st.cv != null && Math.abs(st.m) >= 0.5 * Math.pow(10, -dp(k)) ? st.cv : null;   // no CV for a mean that rounds to 0
-        return '<td>' + fmtN(st.m, dp(k)) + (st.s != null ? ' <span class="hint">± ' + fmtN(st.s, dp(k)) + (cv != null ? ' (' + cv.toFixed(1) + '%)' : '') + '</span>' : '') + '</td>';
+      const isRef = g === refK;
+      h += '<tr' + (isRef ? ' class="is-ref-row"' : '') + '><td class="l ref-cond" data-k="' + esc(g) + '" title="' + (isRef ? 'Reference condition' : 'Click to compare the others against this one') + '"><i class="swatch" style="background:' + order.colour(g) + '"></i>' + esc(g) + (isRef ? ' <span class="hint">reference</span>' : '') + '</td><td>' + ts.length + '</td>' + keys.map(k => {
+        const a = st(g, k); if (!a) return '<td>–</td>';
+        const cv = a.cv != null && Math.abs(a.m) >= 0.5 * Math.pow(10, -dp(k)) ? a.cv : null;   // no CV for a mean that rounds to 0
+        let cell = fmtN(a.m, dp(k)) + (a.s != null ? ' <span class="hint">± ' + fmtN(a.s, dp(k)) + (cv != null ? ' (' + cv.toFixed(1) + '%)' : '') + '</span>' : '');
+        const b = refK && !isRef ? st(refK, k) : null;
+        if (b) {
+          const d = a.m - b.m, dir = DIR[k] || 0;
+          let es = '';
+          if (!DESCRIPTORS.has(k) && a.n > 1 && b.n > 1 && a.s != null && b.s != null && Math.abs(d) >= 0.5 * Math.pow(10, -dp(k))) { const sp = Math.sqrt(((a.n - 1) * a.s * a.s + (b.n - 1) * b.s * b.s) / (a.n + b.n - 2)); if (sp > 0) es = ' · d ' + (d / sp).toFixed(2); }
+          const cls = dir && Math.abs(d) > 0.5 * Math.pow(10, -dp(k)) ? (d * dir > 0 ? 'good' : 'bad') : '';
+          cell += '<br><span class="delta ' + cls + '">' + deltaText(d, b.m, k) + es + '</span>';
+        }
+        return '<td>' + cell + '</td>';
       }).join('') + '</tr>';
     });
-    box.innerHTML = h + '</table></div><p class="hint">CV% = SD / mean × 100 across trials. A change between conditions or sessions needs to be bigger than this trial-to-trial noise to mean much.</p>';
+    box.innerHTML = h + '</table></div><p class="hint">CV% = SD / mean × 100 across trials. Δ = condition mean − reference mean; d = Cohen\'s d with the pooled within-condition SD. Click a condition to make it the reference. With 2–3 trials each, treat it as descriptive: a change needs to be bigger than the trial-to-trial noise to mean much.</p>';
+    box.querySelectorAll('.ref-cond').forEach(td => td.addEventListener('click', () => { state.cmp.condRef = td.dataset.k; renderCompare(); }));
   }
 
   /* ---------------- results table + export ---------------- */
@@ -1188,7 +1225,7 @@
   $('#cmpMetric').addEventListener('change', e => { state.cmp.metric = e.target.value; renderCompare(); });
   document.querySelectorAll('#cmpMode button').forEach(b => b.addEventListener('click', () => {
     state.cmp.mode = b.dataset.mode;
-    if (state.cmp.mode !== 'trials' && state.cmp.type === '*') state.cmp.type = null;
+    if (state.cmp.mode === 'athletes' && state.cmp.type === '*') state.cmp.type = null;
     if (b.dataset.mode === 'trials' && !state.cmp.sel.length) { const t = cur(); if (t && ok(t)) { state.cmp.type = t.meta.type; state.cmp.sel = siblings(t).map(x => x.id); state.cmp.ref = t.id; } }
     renderCompare();
   }));
